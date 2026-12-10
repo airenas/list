@@ -1,14 +1,14 @@
 """Transcriber worker that processes transcription jobs from queue."""
+from zipformer_lt.asr import Transcription
 
 from worker.base_worker import BaseWorker
-from worker.config import settings
+from worker.config import Settings
 from common.job_queue import JobManager
 from common.file_handler import FileHandler
 from common.models import JobStatus, Results, ErrorCode
 from common.exceptions import JobProcessingError
 from common.logging_config import get_logger
-from worker.transcriber import SimpleTranscriber
-
+from worker.transcriber import ZipformerSSLTranscriber
 
 logger = get_logger(__name__)
 
@@ -16,20 +16,20 @@ logger = get_logger(__name__)
 class TranscriberWorker(BaseWorker):
     """Worker that processes transcription jobs from Redis queue."""
 
-    def __init__(self, name: str = "transcriber-worker", queue_name: str = "transcribe"):
+    def __init__(self, settings: Settings, name: str = "transcribe-wrk", queue_name: str = "transcribe"):
         """Initialize transcriber worker.
 
         Args:
-            name: Worker name for identification
+            settings: Settings object containing configuration
             queue_name: Name of the queue to listen to
         """
         # Initialize components once in constructor
         self.job_manager = JobManager(settings.redis, settings.job)
         self.file_handler = FileHandler(settings.upload_dir, settings.job)
-        self.transcriber = SimpleTranscriber()
+        self.transcriber = ZipformerSSLTranscriber(settings.worker.model_path)
 
-        # Pass the process method to base worker
-        super().__init__(name, queue_name, self._process_job)
+        # Pass the process method and settings to base worker
+        super().__init__(settings, name, queue_name, self._process_job)
 
     def _process_job(self, job_id: str) -> dict:
         """Process a transcription job from the queue.
@@ -71,13 +71,13 @@ class TranscriberWorker(BaseWorker):
 
             # Perform transcription
             logger.info("starting_transcription", job_id=job_id)
-            result = self.transcriber.transcribe(file_path)
+            result: Transcription = self.transcriber.transcribe(file_path)
             logger.info("transcription_completed", job_id=job_id)
 
             # Update progress and result
             job.status = JobStatus.COMPLETED
             job.available_results = [Results.RESULT_FINAL_TXT]
-            job.result = result
+            job.result = result.get("text")
             job.progress = 100
             job.error = None
             job.error_code = None

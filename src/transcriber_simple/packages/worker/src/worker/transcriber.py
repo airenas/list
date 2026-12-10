@@ -1,10 +1,20 @@
 """ASR transcriber (placeholder for future implementation)."""
 
+import sys
 from abc import ABC, abstractmethod
 
-from common.logging_config import LoggerMixin
-from common.exceptions import JobProcessingError
+import torch
 from silero_vad import get_speech_timestamps, load_silero_vad
+from zipformer_lt import ZipformerLT, load_audio
+from zipformer_lt.asr import _make_transcription, Transcription
+
+from common.exceptions import JobProcessingError
+from common.logging_config import LoggerMixin
+
+SAMPLE_RATE = 16000
+MAX_SECONDS = 30
+OVERLAP_SECONDS = 2
+CHUNKS_PER_BATCH = 8
 
 
 class TranscriberBase(ABC, LoggerMixin):
@@ -26,16 +36,19 @@ class TranscriberBase(ABC, LoggerMixin):
         pass
 
 
-class SimpleTranscriber(TranscriberBase):
+class ZipformerSSLTranscriber(TranscriberBase):
     """Simple placeholder transcriber for demonstration."""
 
     def __init__(self, model_path: str):
         """Initialize transcriber."""
+        self.logger.info("zipformer", model_path=model_path)
         self.asr = ZipformerLT.load(model_path)
-        self.vad_model = load_silero_vad()
-        self.logger.info("simple_transcriber_initialized")
+        self.logger.info("zipformer loaded")
+        self.vad = load_silero_vad()
+        self.logger.info("silero vad loaded")
+        self.logger.info("ZipformerSSLTranscriber initialized")
 
-    def transcribe(self, audio_file_path: str) -> str:
+    def transcribe(self, audio_file_path: str) -> Transcription:
         """Transcribe audio file to text.
 
         Args:
@@ -53,10 +66,8 @@ class SimpleTranscriber(TranscriberBase):
 
             self.logger.info("transcribing_audio", file_path=audio_file_path)
 
-            # Placeholder: return a mock transcription
-            # TODO: Implement actual ASR model integration here
-            result = f"[Placeholder] Transcribed content from: {audio_file_path}"
-
+            audio = load_audio(audio_file_path)
+            result = self._transcribe_long(audio)
             self.logger.info("transcription_completed", file_path=audio_file_path)
             return result
         except JobProcessingError:
@@ -67,24 +78,44 @@ class SimpleTranscriber(TranscriberBase):
             )
             raise JobProcessingError("unknown", str(e))
 
+    def _transcribe_long(self, audio):
+        """Return the transcript with file-relative token emission times."""
+        self.logger.info("detecting_speech_regions", audio_length=len(audio))
+        speech = get_speech_timestamps(
+            torch.from_numpy(audio), self.vad, sampling_rate=SAMPLE_RATE, return_seconds=False
+        )
+        self.logger.info("detected_speech_regions", num_regions=len(speech))
+        chunks = _make_chunks(speech, len(audio))
+        self.logger.info("created_chunks", num_chunks=len(chunks))
+        tokens = []
+        inference_seconds = 0.0
+        for offset in range(0, len(chunks), CHUNKS_PER_BATCH):
+            group = chunks[offset:offset + CHUNKS_PER_BATCH]
+            results = self.asr.transcribe_detailed(
+                [(audio[start:end], SAMPLE_RATE) for start, end in group]
+            )
+            inference_seconds += self.asr.stats["inference_seconds"]
+            for index, ((start, end), result) in enumerate(zip(group, results), offset):
+                left = start
+                right = end
+                if index > 0 and chunks[index - 1][1] > start:
+                    left = (chunks[index - 1][1] + start) / 2
+                if index + 1 < len(chunks) and chunks[index + 1][0] < end:
+                    right = (end + chunks[index + 1][0]) / 2
+                for token, timestamp in zip(result["tokens"], result["timestamps"]):
+                    position = start + timestamp * SAMPLE_RATE
+                    if left <= position < right:
+                        tokens.append((token, position / SAMPLE_RATE))
+
+        print(f"Inference time: {inference_seconds:.3f} s.", file=sys.stderr)
+        pieces = [token for token, _ in tokens]
+        return _make_transcription(
+            self.asr.sp.decode([piece.replace(" ", "▁") for piece in pieces]),
+            pieces, [time for _, time in tokens],
+        )
 
 
-import argparse
-import json
-import sys
-
-import torch
-from zipformer_lt import ZipformerLT, load_audio
-from zipformer_lt.asr import _make_transcription
-
-
-SAMPLE_RATE = 16000
-MAX_SECONDS = 30
-OVERLAP_SECONDS = 2
-CHUNKS_PER_BATCH = 8
-
-
-def make_chunks(speech, audio_length):
+def _make_chunks(speech, audio_length):
     """Combine speech regions and add context without exceeding 30 seconds."""
     core_limit = (MAX_SECONDS - OVERLAP_SECONDS) * SAMPLE_RATE
     context = OVERLAP_SECONDS * SAMPLE_RATE // 2
@@ -105,63 +136,3 @@ def make_chunks(speech, audio_length):
 
     return [(max(0, start - context), min(audio_length, end + context))
             for start, end in cores]
-
-
-def transcribe_long(asr, audio):
-    """Return the transcript with file-relative token emission times."""
-    try:
-        from silero_vad import get_speech_timestamps, load_silero_vad
-    except ImportError as exc:
-        raise SystemExit(
-            f"Could not import Silero VAD: {exc}. Install it in this environment "
-            "with `uv add silero-vad`."
-        ) from exc
-
-    vad = load_silero_vad()
-    print("Detecting speech regions...", file=sys.stderr)
-    speech = get_speech_timestamps(
-        torch.from_numpy(audio), vad, sampling_rate=SAMPLE_RATE, return_seconds=False
-    )
-    print(f"Detected {len(speech)} speech regions.", file=sys.stderr)
-    chunks = make_chunks(speech, len(audio))
-    print(f"Created {len(chunks)} chunks.", file=sys.stderr)
-    tokens = []
-    inference_seconds = 0.0
-    for offset in range(0, len(chunks), CHUNKS_PER_BATCH):
-        group = chunks[offset:offset + CHUNKS_PER_BATCH]
-        results = asr.transcribe_detailed(
-            [(audio[start:end], SAMPLE_RATE) for start, end in group]
-        )
-        inference_seconds += asr.stats["inference_seconds"]
-        for index, ((start, end), result) in enumerate(zip(group, results), offset):
-            left = start
-            right = end
-            if index > 0 and chunks[index - 1][1] > start:
-                left = (chunks[index - 1][1] + start) / 2
-            if index + 1 < len(chunks) and chunks[index + 1][0] < end:
-                right = (end + chunks[index + 1][0]) / 2
-            for token, timestamp in zip(result["tokens"], result["timestamps"]):
-                position = start + timestamp * SAMPLE_RATE
-                if left <= position < right:
-                    tokens.append((token, position / SAMPLE_RATE))
-
-    print(f"Inference time: {inference_seconds:.3f} s.", file=sys.stderr)
-    pieces = [token for token, _ in tokens]
-    return _make_transcription(
-        asr.sp.decode([piece.replace(" ", "▁") for piece in pieces]),
-        pieces, [time for _, time in tokens],
-    )
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("audio", help="Path to the audio file")
-    args = parser.parse_args()
-
-    print("Loading model...", file=sys.stderr)
-    asr = ZipformerLT.load("model")
-    print("Model loaded.", file=sys.stderr)
-    print(f"Transcribing...{args.audio}", file=sys.stderr)
-    audio = load_audio(args.audio)
-    result = transcribe_long(asr, audio)
-    print(json.dumps(result, ensure_ascii=False))

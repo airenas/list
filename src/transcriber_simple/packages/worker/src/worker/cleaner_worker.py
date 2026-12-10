@@ -1,10 +1,9 @@
 """Cleaner worker that processes delete jobs from queue."""
 
 from worker.base_worker import BaseWorker
-from worker.config import settings
+from worker.config import Settings
 from common.job_queue import JobManager
 from common.file_handler import FileHandler
-from common.models import JobStatus
 from common.exceptions import JobNotFoundError
 from common.logging_config import get_logger
 
@@ -15,10 +14,11 @@ logger = get_logger(__name__)
 class CleanerWorker(BaseWorker):
     """Worker that processes delete jobs from Redis queue."""
 
-    def __init__(self, name: str = "cleaner-worker", queue_name: str = "delete"):
+    def __init__(self, settings: Settings, name: str = "cleaner-wrk", queue_name: str = "delete"):
         """Initialize cleaner worker.
 
         Args:
+            settings: Settings object containing configuration
             name: Worker name for identification
             queue_name: Name of the queue to listen to
         """
@@ -26,8 +26,8 @@ class CleanerWorker(BaseWorker):
         self.job_manager = JobManager(settings.redis, settings.job)
         self.file_handler = FileHandler(settings.upload_dir, settings.job)
 
-        # Pass the process method to base worker
-        super().__init__(name, queue_name, self._process_job)
+        # Pass the process method and settings to base worker
+        super().__init__(settings, name, queue_name, self._process_job)
 
     def _process_job(self, job_id: str) -> dict:
         """Process a delete job from the queue.

@@ -7,10 +7,10 @@ import sys
 import uuid
 from typing import Optional
 
-from worker.config import settings
-from worker.transcriber_worker import TranscriberWorker
-from worker.cleaner_worker import CleanerWorker
 from common.logging_config import configure_logging, get_logger, LoggerMixin
+from worker.cleaner_worker import CleanerWorker
+from worker.config import Settings
+from worker.transcriber_worker import TranscriberWorker
 
 logger = get_logger(__name__)
 
@@ -21,10 +21,13 @@ def _run_transcriber_process(worker_name: str) -> None:
     Args:
         worker_name: Unique name for this worker instance
     """
-    configure_logging(settings.server.log_level)
+    settings = Settings()
+    configure_logging(settings.worker.log_level)
     worker = TranscriberWorker(
+        settings=settings,
         name=worker_name,
         queue_name="transcribe",
+
     )
     worker.start()
 
@@ -35,8 +38,10 @@ def _run_cleaner_process(worker_name: str) -> None:
     Args:
         worker_name: Unique name for this worker instance
     """
-    configure_logging(settings.server.log_level)
+    settings = Settings()
+    configure_logging(settings.worker.log_level)
     worker = CleanerWorker(
+        settings=settings,
         name=worker_name,
         queue_name="delete",
     )
@@ -46,8 +51,9 @@ def _run_cleaner_process(worker_name: str) -> None:
 class WorkerApp(LoggerMixin):
     """Main application that manages multiple workers."""
 
-    def __init__(self):
+    def __init__(self, settings: Settings):
         """Initialize worker application."""
+        self.settings = settings
         self.transcriber_process: Optional[multiprocessing.Process] = None
         self.cleaner_process: Optional[multiprocessing.Process] = None
         self.running = False
@@ -69,8 +75,8 @@ class WorkerApp(LoggerMixin):
                 "worker_app_starting",
                 transcriber_enabled=True,
                 cleaner_enabled=True,
-                redis_host=settings.redis.host,
-                redis_port=settings.redis.port,
+                redis_host=self.settings.redis.host,
+                redis_port=self.settings.redis.port,
             )
 
             self.running = True
@@ -160,14 +166,15 @@ class WorkerApp(LoggerMixin):
 
 def main() -> None:
     """Main entry point for worker application."""
-    configure_logging(settings.server.log_level)
+    settings = Settings()
+    configure_logging(settings.worker.log_level)
     logger.info(
         "worker_application_starting",
         environment=settings.env,
         debug=settings.debug,
     )
 
-    app = WorkerApp()
+    app = WorkerApp(settings)
     app.start()
 
 

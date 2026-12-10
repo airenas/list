@@ -5,8 +5,8 @@ from typing import Optional, Callable
 
 import redis
 
-from worker.config import settings
 from common.logging_config import get_logger, LoggerMixin
+from worker.config import Settings
 
 logger = get_logger(__name__)
 
@@ -24,6 +24,7 @@ class BaseWorker(LoggerMixin):
 
     def __init__(
         self,
+        settings: Settings,
         name: str,
         queue_name: str,
         job_function: Callable[[str], dict],
@@ -31,10 +32,12 @@ class BaseWorker(LoggerMixin):
         """Initialize base worker.
 
         Args:
+            settings: Settings object containing configuration
             name: Worker name for identification
             queue_name: Name of the queue to listen to (transcribe or delete)
             job_function: Callable that processes a job_id and returns result dict
         """
+        self.settings = settings
         self.name = name
         self.queue_name = queue_name
         self.job_function = job_function
@@ -61,13 +64,13 @@ class BaseWorker(LoggerMixin):
 
                 # Connect to Redis
                 self.redis_conn = redis.Redis(
-                    host=settings.redis.host,
-                    port=settings.redis.port,
-                    db=settings.redis.db,
-                    password=settings.redis.password,
-                    socket_timeout=settings.redis.socket_timeout,
-                    socket_connect_timeout=settings.redis.socket_connect_timeout,
-                    socket_keepalive=settings.redis.socket_keepalive,
+                    host=self.settings.redis.host,
+                    port=self.settings.redis.port,
+                    db=self.settings.redis.db,
+                    password=self.settings.redis.password,
+                    socket_timeout=self.settings.redis.socket_timeout,
+                    socket_connect_timeout=self.settings.redis.socket_connect_timeout,
+                    socket_keepalive=self.settings.redis.socket_keepalive,
                     decode_responses=True,
                 )
 
@@ -185,9 +188,7 @@ class BaseWorker(LoggerMixin):
                         # Try to retrieve job and check retry count
                         try:
                             from common.job_queue import JobManager
-                            from worker.config import settings
-                            
-                            job_manager = JobManager(settings.redis, settings.job)
+                            job_manager = JobManager(self.settings.redis, self.settings.job)
                             job = job_manager.get_job(job_id)
                             
                             if job and job.retry_count < max_retries:

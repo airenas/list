@@ -1,6 +1,6 @@
 start:
-	docker-compose up -d
+	docker compose up -d
 
 clean:
-	docker-compose down -v
+	docker compose down -v
 

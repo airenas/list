@@ -174,7 +174,7 @@ class APIServer(LoggerMixin):
                 raise HTTPException(status_code=500, detail="Upload failed")
 
         @self.app.get(
-            f"{self.path_prefix}/status/{{job_id}}",
+            f"{self.path_prefix}/status.service/status/{{job_id}}",
             response_model=StatusResponse,
             tags=["status"],
             summary="Get job status",

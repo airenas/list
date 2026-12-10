@@ -1,14 +1,13 @@
 """Worker package for transcriber service."""
 
-from worker.transcriber_worker import TranscriberWorker
-from worker.cleaner_worker import CleanerWorker
 from worker.app import WorkerApp
-from worker.transcriber import SimpleTranscriber, TranscriberBase
+from worker.cleaner_worker import CleanerWorker
+from worker.transcriber import TranscriberBase
+from worker.transcriber_worker import TranscriberWorker
 
 __all__ = [
     "WorkerApp",
     "TranscriberWorker",
     "CleanerWorker",
-    "SimpleTranscriber",
     "TranscriberBase",
 ]
