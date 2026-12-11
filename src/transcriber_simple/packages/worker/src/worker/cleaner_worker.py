@@ -9,14 +9,15 @@ from common.file_handler import FileHandler
 from common.exceptions import JobNotFoundError
 from common.logging_config import get_logger
 
-
 logger = get_logger(__name__)
 
 
 class CleanerWorker(BaseWorker):
     """Worker that processes delete jobs from Redis queue."""
 
-    def __init__(self, settings: Settings, name: str = "cleaner-wrk", queue_name: str = "delete"):
+    def __init__(
+        self, settings: Settings, name: str = "cleaner-wrk", queue_name: str = "delete"
+    ):
         """Initialize cleaner worker.
 
         Args:
@@ -26,7 +27,7 @@ class CleanerWorker(BaseWorker):
         """
         # Initialize components once in constructor
         self.job_manager = JobManager(settings.redis, settings.job)
-        self.file_handler = FileHandler(settings.upload_dir, settings.job)
+        self.file_handler = FileHandler(settings.worker.upload_dir, settings.job)
         self.next_cleanup_at = 0.0
 
         # Pass the process method and settings to base worker
@@ -81,7 +82,6 @@ class CleanerWorker(BaseWorker):
 
             return {
                 "job_id": job_id,
-                "status": "deleted",
                 "files_deleted": files_deleted,
             }
 

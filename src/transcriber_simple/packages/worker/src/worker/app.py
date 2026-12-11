@@ -24,6 +24,7 @@ def _reset_worker_process_signals() -> None:
 
 def _install_worker_shutdown_handler(worker: BaseWorker) -> None:
     """Stop only this worker when its parent requests termination."""
+
     def handle_shutdown(signum, frame) -> None:
         worker.running = False
 
@@ -32,7 +33,7 @@ def _install_worker_shutdown_handler(worker: BaseWorker) -> None:
 
 def _run_transcriber_process(worker_name: str) -> None:
     """Run transcriber worker in separate process.
-    
+
     Args:
         worker_name: Unique name for this worker instance
     """
@@ -50,7 +51,7 @@ def _run_transcriber_process(worker_name: str) -> None:
 
 def _run_cleaner_process(worker_name: str) -> None:
     """Run cleaner worker in separate process.
-    
+
     Args:
         worker_name: Unique name for this worker instance
     """
@@ -78,7 +79,7 @@ class WorkerApp(LoggerMixin):
 
     def _setup_signals(self) -> None:
         """Setup signal handlers in main process.
-        
+
         Must be called after __init__ but before starting worker processes.
         """
         signal.signal(signal.SIGTERM, self._handle_shutdown)
@@ -186,11 +187,7 @@ def main() -> None:
     """Main entry point for worker application."""
     settings = Settings()
     configure_logging(settings.worker.log_level)
-    logger.info(
-        "worker_application_starting",
-        environment=settings.env,
-        debug=settings.debug,
-    )
+    logger.info("worker_application_starting")
 
     app = WorkerApp(settings)
     app.start()

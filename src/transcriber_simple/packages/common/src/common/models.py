@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 class Results(str, Enum):
     """Results enumeration."""
+
     RESULT_TXT = "result.txt"
     RESULT_FINAL_TXT = "resultFinal.txt"
     LATTICE_RESULT = "lat.restored.txt"
@@ -16,6 +17,7 @@ class Results(str, Enum):
 
 class JobStatus(str, Enum):
     """Job status enumeration."""
+
     NOT_FOUND = "NOT_FOUND"
     UPLOADED = "UPLOADED"
     TR_TRANSCRIPTION = "Transcription"
@@ -26,6 +28,7 @@ class JobStatus(str, Enum):
 
 class ErrorCode(str, Enum):
     """Error code enumeration."""
+
     NOT_FOUND = "NOT_FOUND"
     SERVICE_ERROR = "SERVICE_ERROR"
 
@@ -39,12 +42,20 @@ class TranscriptionJob(BaseModel):
     status_at: Optional[datetime] = Field(None, description="Job status timestamp")
     progress: Optional[int] = Field(None, description="Progress percentage")
     result: Optional[str] = Field(None, description="Transcription result")
-    lattice_result: Optional[str] = Field(None, description="Transcription lattice result")
-    available_results: Optional[list[str]] = Field(None, description="Available results files")
+    lattice_result: Optional[str] = Field(
+        None, description="Transcription lattice result"
+    )
+    available_results: Optional[list[str]] = Field(
+        None, description="Available results files"
+    )
     error: Optional[str] = Field(None, description="Error message if job failed")
-    error_code: Optional[ErrorCode] = Field(None, description="Error code if job failed")
+    error_code: Optional[ErrorCode] = Field(
+        None, description="Error code if job failed"
+    )
     file_path: Optional[str] = Field(None, description="Path to uploaded audio file")
-    metadata: Optional[dict] = Field(None, description="Additional metadata for the job")
+    metadata: Optional[dict] = Field(
+        None, description="Additional metadata for the job"
+    )
     params: Optional[dict] = Field(None, description="Job parameters")
     retry_count: Optional[int] = Field(None, description="Number of retries attempted")
 

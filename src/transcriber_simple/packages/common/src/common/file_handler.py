@@ -5,7 +5,11 @@ import shutil
 from pathlib import Path
 
 from common.config import JobSettings
-from common.exceptions import InvalidFileError, FileTooLargeError, UnsupportedFormatError
+from common.exceptions import (
+    InvalidFileError,
+    FileTooLargeError,
+    UnsupportedFormatError,
+)
 from common.logging_config import LoggerMixin
 
 
@@ -31,10 +35,10 @@ class FileHandler(LoggerMixin):
     @staticmethod
     def _extract_filename(file_path: str) -> str:
         """Extract just filename without directory path.
-        
+
         Args:
             file_path: File path that may include directory components
-            
+
         Returns:
             Just the filename without path
         """
@@ -77,9 +81,11 @@ class FileHandler(LoggerMixin):
             try:
                 from aiofiles import open as aopen
             except ImportError:
-                raise ImportError("aiofiles is required for async file operations. Install with: pip install aiofiles")
+                raise ImportError(
+                    "aiofiles is required for async file operations. Install with: pip install aiofiles"
+                )
 
-            async with aopen(str(saved_path), 'wb') as f:
+            async with aopen(str(saved_path), "wb") as f:
                 while True:
                     chunk = await file.read(self.chunk_size)
                     if not chunk:
@@ -90,7 +96,9 @@ class FileHandler(LoggerMixin):
                     # Check size limit while streaming
                     if bytes_written > self.job_settings.max_file_size:
                         saved_path.unlink()  # Delete partial file
-                        raise FileTooLargeError(bytes_written, self.job_settings.max_file_size)
+                        raise FileTooLargeError(
+                            bytes_written, self.job_settings.max_file_size
+                        )
 
                     await f.write(chunk)
 
@@ -172,9 +180,29 @@ class FileHandler(LoggerMixin):
                 raise ValueError("Job ID cannot be None or empty")
             job_dir = self.upload_dir / job_id
             if job_dir.exists():
+                files = [
+                    str(p.relative_to(job_dir))
+                    for p in job_dir.rglob("*")
+                    if p.is_file()
+                ]
                 shutil.rmtree(job_dir)
-                self.logger.info("deleted_job_files", job_id=job_id)
+                self.logger.info(
+                    "deleted_job_files",
+                    job_id=job_id,
+                    dir=str(job_dir),
+                    count=len(files),
+                    files=files,
+                )
                 return True
+            self.logger.warning(
+                "job_files_dir_not_found",
+                job_id=job_id,
+                dir=str(job_dir.resolve()),
+                upload_dir_exists=self.upload_dir.exists(),
+                upload_dir_entries=sorted(p.name for p in self.upload_dir.iterdir())[
+                    :20
+                ],
+            )
             return False
         except Exception as e:
             self.logger.error("failed_to_delete_job_files", job_id=job_id, error=str(e))
@@ -197,7 +225,6 @@ class FileHandler(LoggerMixin):
                 for file in job_dir.glob(f"*.{ext}"):
                     return file
         return job_dir / "audio.wav"
-
 
     def cleanup_old_jobs(self, days: int = 7) -> int:
         """Clean up old job files.
@@ -226,7 +253,9 @@ class FileHandler(LoggerMixin):
             except FileNotFoundError:
                 continue
             except OSError as e:
-                self.logger.error("failed_to_cleanup_job_files", path=str(job_dir), error=str(e))
+                self.logger.error(
+                    "failed_to_cleanup_job_files", path=str(job_dir), error=str(e)
+                )
 
         self.logger.info("cleaned_old_jobs", count=cleaned_count, days=days)
         return cleaned_count

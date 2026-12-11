@@ -34,9 +34,7 @@ class StatusResponse(BaseModel):
     audioReady: bool = Field(..., description="Audio ready status")
     avResults: Optional[list[str]] = Field(None, description="Available results")
     recognizedText: Optional[str] = Field(None, description="Recognized text")
-    progress: int = Field(
-        0, ge=0, le=100, description="Progress percentage"
-    )
+    progress: int = Field(0, ge=0, le=100, description="Progress percentage")
 
     model_config = {
         "json_schema_extra": {

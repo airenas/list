@@ -21,7 +21,7 @@ class TestWorkerApp:
 
     def test_app_signal_handlers_registered(self):
         """Test that signal handlers are registered in _setup_signals."""
-        with patch('signal.signal') as mock_signal:
+        with patch("signal.signal") as mock_signal:
             app = WorkerApp(settings=Settings())
             app._setup_signals()
 
@@ -42,7 +42,7 @@ class TestWorkerApp:
         app.cleaner_process.is_alive.return_value = True
 
         # Simulate SIGTERM
-        with patch('sys.exit') as mock_exit:
+        with patch("sys.exit") as mock_exit:
             app._handle_shutdown(signal.SIGTERM, None)
 
             assert app.running is False
@@ -60,20 +60,20 @@ class TestWorkerApp:
         app.cleaner_process.is_alive.return_value = True
 
         # Simulate SIGINT
-        with patch('sys.exit') as mock_exit:
+        with patch("sys.exit") as mock_exit:
             app._handle_shutdown(signal.SIGINT, None)
 
             assert app.running is False
             mock_exit.assert_called_once_with(0)
 
-    @patch('worker.app.os.getenv')
-    @patch('worker.app.uuid.uuid4')
-    @patch('worker.app.multiprocessing.Process')
+    @patch("worker.app.os.getenv")
+    @patch("worker.app.uuid.uuid4")
+    @patch("worker.app.multiprocessing.Process")
     def test_app_creates_worker_processes(
-            self,
-            mock_process_class,
-            mock_uuid,
-            mock_getenv,
+        self,
+        mock_process_class,
+        mock_uuid,
+        mock_getenv,
     ):
         """Test app creates worker processes with unique names."""
         mock_process = MagicMock()
@@ -88,7 +88,7 @@ class TestWorkerApp:
         app._setup_signals = MagicMock()
 
         # Test setup
-        with patch('sys.exit'), patch('multiprocessing.Process.join'):
+        with patch("sys.exit"), patch("multiprocessing.Process.join"):
             try:
                 app.start()
             except (SystemExit, KeyboardInterrupt):
@@ -106,7 +106,7 @@ class TestWorkerApp:
         app.transcriber_process.is_alive.return_value = True
         app.cleaner_process.is_alive.return_value = True
 
-        with patch('sys.exit') as mock_exit:
+        with patch("sys.exit") as mock_exit:
             app.stop()
 
             assert app.running is False
@@ -127,7 +127,7 @@ class TestWorkerApp:
         app.transcriber_process.is_alive.side_effect = [True, True]
         app.cleaner_process.is_alive.side_effect = [True, True]
 
-        with patch('sys.exit') as mock_exit:
+        with patch("sys.exit") as mock_exit:
             app.stop()
 
             assert app.running is False
@@ -140,18 +140,18 @@ class TestWorkerApp:
         app = WorkerApp(settings=Settings())
         app.running = True
 
-        with patch('sys.exit') as mock_exit:
+        with patch("sys.exit") as mock_exit:
             app.stop()
 
             assert app.running is False
             mock_exit.assert_called_once_with(0)
 
-    @patch('worker.app.configure_logging')
-    @patch('worker.app.WorkerApp')
+    @patch("worker.app.configure_logging")
+    @patch("worker.app.WorkerApp")
     def test_main_function(
-            self,
-            mock_app_class,
-            mock_configure_logging,
+        self,
+        mock_app_class,
+        mock_configure_logging,
     ):
         """Test main entry point initializes and starts app."""
         mock_app = MagicMock()
@@ -161,7 +161,9 @@ class TestWorkerApp:
         from worker.app import main
 
         settings = Settings()
-        with patch('worker.app.Settings', return_value=settings), patch('worker.app.logger'):
+        with patch("worker.app.Settings", return_value=settings), patch(
+            "worker.app.logger"
+        ):
             mock_app.start = MagicMock(side_effect=KeyboardInterrupt)
             try:
                 main()
@@ -185,20 +187,20 @@ class TestWorkerApp:
         app.cleaner_process.is_alive.return_value = True
 
         # Simulate startup error
-        with patch('sys.exit'):
+        with patch("sys.exit"):
             app._handle_shutdown(signal.SIGTERM, None)
 
             assert app.running is False
             app.transcriber_process.terminate.assert_called()
 
-    @patch('worker.app.os.getenv')
-    @patch('worker.app.uuid.uuid4')
-    @patch('worker.app.multiprocessing.Process')
+    @patch("worker.app.os.getenv")
+    @patch("worker.app.uuid.uuid4")
+    @patch("worker.app.multiprocessing.Process")
     def test_app_starts_both_processes_concurrently(
-            self,
-            mock_process_class,
-            mock_uuid,
-            mock_getenv,
+        self,
+        mock_process_class,
+        mock_uuid,
+        mock_getenv,
     ):
         """Test that app starts both worker processes concurrently."""
         # Setup mocks
@@ -213,7 +215,7 @@ class TestWorkerApp:
         mock_uuid.return_value = "12345678-1234-1234-1234-123456789012"
         app = WorkerApp(settings=Settings())
 
-        with patch('sys.exit'), patch.object(app, '_setup_signals'):
+        with patch("sys.exit"), patch.object(app, "_setup_signals"):
             try:
                 app.start()
             except (SystemExit, KeyboardInterrupt):
@@ -237,7 +239,7 @@ class TestWorkerAppProcessFunctions:
 
         worker = MagicMock()
         worker.running = True
-        with patch('worker.app.signal.signal') as mock_signal:
+        with patch("worker.app.signal.signal") as mock_signal:
             _reset_worker_process_signals()
             _install_worker_shutdown_handler(worker)
 
@@ -249,12 +251,12 @@ class TestWorkerAppProcessFunctions:
         shutdown_handler(signal.SIGTERM, None)
         assert worker.running is False
 
-    @patch('worker.app.configure_logging')
-    @patch('worker.app.TranscriberWorker')
+    @patch("worker.app.configure_logging")
+    @patch("worker.app.TranscriberWorker")
     def test_run_transcriber_process(
-            self,
-            mock_transcriber_class,
-            mock_configure_logging,
+        self,
+        mock_transcriber_class,
+        mock_configure_logging,
     ):
         """Test _run_transcriber_process function."""
         from worker.app import _run_transcriber_process
@@ -263,7 +265,7 @@ class TestWorkerAppProcessFunctions:
         mock_transcriber_class.return_value = mock_worker
 
         settings = Settings()
-        with patch('worker.app.Settings', return_value=settings):
+        with patch("worker.app.Settings", return_value=settings):
             # Mock the blocking start() call
             mock_worker.start = MagicMock(side_effect=KeyboardInterrupt)
             try:
@@ -280,12 +282,12 @@ class TestWorkerAppProcessFunctions:
         mock_configure_logging.assert_called_once_with(settings.worker.log_level)
         mock_worker.start.assert_called_once()
 
-    @patch('worker.app.configure_logging')
-    @patch('worker.app.CleanerWorker')
+    @patch("worker.app.configure_logging")
+    @patch("worker.app.CleanerWorker")
     def test_run_cleaner_process(
-            self,
-            mock_cleaner_class,
-            mock_configure_logging,
+        self,
+        mock_cleaner_class,
+        mock_configure_logging,
     ):
         """Test _run_cleaner_process function."""
         from worker.app import _run_cleaner_process
@@ -294,7 +296,7 @@ class TestWorkerAppProcessFunctions:
         mock_cleaner_class.return_value = mock_worker
 
         settings = Settings()
-        with patch('worker.app.Settings', return_value=settings):
+        with patch("worker.app.Settings", return_value=settings):
             # Mock the blocking start() call
             mock_worker.start = MagicMock(side_effect=KeyboardInterrupt)
             try:

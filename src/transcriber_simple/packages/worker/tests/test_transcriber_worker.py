@@ -39,10 +39,7 @@ class TestTranscriberWorker:
 
     def test_worker_custom_initialization(self, make_worker):
         """Test worker initializes with custom parameters."""
-        worker = make_worker(
-            name="test-transcriber",
-            queue_name="transcribe"
-        )
+        worker = make_worker(name="test-transcriber", queue_name="transcribe")
 
         assert worker.name == "test-transcriber"
         assert worker.queue_name == "transcribe"
@@ -54,11 +51,13 @@ class TestTranscriberWorker:
         worker = make_worker()
 
         with (
-            patch('worker.base_worker.redis.Redis') as mock_redis,
-            patch('worker.base_worker.time.sleep'),
+            patch("worker.base_worker.redis.Redis") as mock_redis,
+            patch("worker.base_worker.time.sleep"),
             pytest.raises(RuntimeError, match="Connection refused"),
         ):
-            mock_redis.return_value.ping.side_effect = RuntimeError("Connection refused")
+            mock_redis.return_value.ping.side_effect = RuntimeError(
+                "Connection refused"
+            )
             worker.start()
 
         assert mock_redis.call_count == 5
@@ -89,12 +88,12 @@ class TestTranscriberWorker:
         """Test worker establishes Redis connection on start."""
         worker = make_worker()
 
-        with patch('worker.base_worker.redis.Redis') as mock_redis_class:
+        with patch("worker.base_worker.redis.Redis") as mock_redis_class:
             mock_redis = mock_redis_class.return_value
             with patch.object(
                 worker,
-                '_process_jobs',
-                side_effect=lambda: setattr(worker, 'running', False),
+                "_process_jobs",
+                side_effect=lambda: setattr(worker, "running", False),
             ) as process_jobs:
                 worker.start()
 
@@ -113,7 +112,7 @@ class TestTranscriberWorker:
         process_jobs.assert_called_once_with()
         assert worker.running is False
 
-    @patch('worker.transcriber_worker.JobManager')
+    @patch("worker.transcriber_worker.JobManager")
     def test_worker_process_job_success(
         self,
         mock_job_manager_class,
@@ -144,23 +143,23 @@ class TestTranscriberWorker:
         result = worker._process_job("test-job-123")
 
         mock_job_manager.get_job.assert_called_once_with("test-job-123")
-        mock_job_manager.update_job.assert_has_calls([
-            call(job),
-            call(job),
-        ])
-        assert mock_job_manager.update_job.call_count == 2
-        assert mock_job_manager.publish_job_update.call_count == 2
+        mock_job_manager.update_job.assert_has_calls(
+            [
+                call(job),
+                call(job),
+            ]
+        )
+        assert mock_job_manager.update_job.call_count == 4
+        assert mock_job_manager.publish_job_update.call_count == 4
         worker.transcriber.transcribe.assert_called_once_with(job.file_path)
         assert job.status is JobStatus.COMPLETED
         assert job.progress == 100
         assert job.result == "recognized words"
         assert result == {
             "job_id": job.id,
-            "status": "completed",
-            "result": transcription,
         }
 
-    @patch('worker.transcriber_worker.JobManager')
+    @patch("worker.transcriber_worker.JobManager")
     def test_worker_process_job_not_found(self, mock_job_manager_class, make_worker):
         """Test handling when job not found."""
         mock_job_manager = MagicMock()
@@ -176,7 +175,7 @@ class TestTranscriberWorker:
         mock_job_manager.get_job.assert_called_with("missing-job-id")
         mock_job_manager.update_job.assert_not_called()
 
-    @patch('common.job_queue.JobManager')
+    @patch("common.job_queue.JobManager")
     def test_job_retry_logic(self, mock_job_manager_class, make_worker):
         """Test that failed jobs are re-queued for retry."""
         worker = make_worker()
@@ -196,7 +195,9 @@ class TestTranscriberWorker:
         )
         mock_job_manager = mock_job_manager_class.return_value
         mock_job_manager.get_job.return_value = job
-        worker.job_function = MagicMock(side_effect=RuntimeError("Transcription failed"))
+        worker.job_function = MagicMock(
+            side_effect=RuntimeError("Transcription failed")
+        )
         pop_count = 0
 
         def pop_job(*args, **kwargs):

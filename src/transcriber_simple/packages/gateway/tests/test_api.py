@@ -102,12 +102,14 @@ class TestUploadEndpoint:
         assert call_kwargs["params"]["numberOfSpeakers"] == 1
 
     @pytest.mark.skip(reason="very long")
-    def test_upload_file_too_large(self, client_with_real_file_handler, api_server_with_real_file_handler):
+    def test_upload_file_too_large(
+        self, client_with_real_file_handler, api_server_with_real_file_handler
+    ):
         """Test upload with file exceeding max size."""
         api_server_with_real_file_handler.job_manager.enqueue_transcribe = MagicMock(
             return_value="test-job-id-large"
         )
-        
+
         # Create a file larger than default max (500MB)
         large_content = b"x" * (600 * 1024 * 1024)
 
@@ -118,12 +120,14 @@ class TestUploadEndpoint:
 
         assert response.status_code == 413
 
-    def test_upload_unsupported_format(self, client_with_real_file_handler, api_server_with_real_file_handler):
+    def test_upload_unsupported_format(
+        self, client_with_real_file_handler, api_server_with_real_file_handler
+    ):
         """Test upload with unsupported file format."""
         api_server_with_real_file_handler.job_manager.enqueue_transcribe = MagicMock(
             return_value="test-job-id-fmt"
         )
-        
+
         response = client_with_real_file_handler.post(
             "/tr01/transcriber/upload",
             files={"file": ("test.txt", BytesIO(b"text content"))},
@@ -186,7 +190,9 @@ class TestResultEndpoint:
             )
         )
 
-        response = client.get(f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}")
+        response = client.get(
+            f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}"
+        )
 
         assert response.status_code == 200
         data = response.text
@@ -196,7 +202,9 @@ class TestResultEndpoint:
         """Test result retrieval for non-existent job."""
         api_server.job_manager.get_job = MagicMock(return_value=None)
 
-        response = client.get(f"/tr01/result.service/result/nonexistent/{Results.RESULT_FINAL_TXT.value}")
+        response = client.get(
+            f"/tr01/result.service/result/nonexistent/{Results.RESULT_FINAL_TXT.value}"
+        )
 
         assert response.status_code == 404
 
@@ -212,7 +220,9 @@ class TestResultEndpoint:
             )
         )
 
-        response = client.get(f"/tr01/result.service/result/test-job-id/{Results.RESULT_TXT.value}")
+        response = client.get(
+            f"/tr01/result.service/result/test-job-id/{Results.RESULT_TXT.value}"
+        )
 
         assert response.status_code == 404
 
@@ -228,7 +238,9 @@ class TestResultEndpoint:
             )
         )
 
-        response = client.get(f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}")
+        response = client.get(
+            f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}"
+        )
 
         assert response.status_code == 404
 

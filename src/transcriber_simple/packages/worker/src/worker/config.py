@@ -8,9 +8,11 @@ from common.config import RedisSettings, JobSettings
 
 class WorkerSettings(BaseSettings):
     """Worker configuration."""
+
     model_path: str = Field(default="./zipformer", description="Model path")
-    workers: int = Field(default=1, description="Number of worker processes")
     log_level: str = Field(default="info", description="Logging level")
+    workers: int = Field(default=2, description="Number of worker processes")
+    upload_dir: str = Field(default="./uploads", description="Upload directory")
 
     @field_validator("log_level")
     @classmethod
@@ -25,12 +27,6 @@ class WorkerSettings(BaseSettings):
 
 
 class Settings(BaseSettings):
-    """Application settings."""
-
-    env: str = Field(default="development", description="Environment")
-    debug: bool = Field(default=False, description="Debug mode")
-    upload_dir: str = Field(default="./uploads", description="Upload directory")
-
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
     job: JobSettings = Field(default_factory=JobSettings)

@@ -1,4 +1,5 @@
 """Transcriber worker that processes transcription jobs from queue."""
+
 from pathlib import Path
 
 import av
@@ -27,9 +28,17 @@ def get_duration(file_path):
         return None
 
 
-def convert(src: str, dst: str, sr: int = 16000, codec: str = "pcm_s16le",
-            layout: str = "mono", bit_rate: int | None = None) -> None:
-    with av.open(src) as inp, av.open(dst, "w") as out:  # output format comes from the extension
+def convert(
+    src: str,
+    dst: str,
+    sr: int = 16000,
+    codec: str = "pcm_s16le",
+    layout: str = "mono",
+    bit_rate: int | None = None,
+) -> None:
+    with av.open(src) as inp, av.open(
+        dst, "w"
+    ) as out:  # output format comes from the extension
         out_stream = out.add_stream(codec, rate=sr, layout=layout)
         if bit_rate:
             out_stream.bit_rate = bit_rate
@@ -39,7 +48,8 @@ def convert(src: str, dst: str, sr: int = 16000, codec: str = "pcm_s16le",
             format=out_stream.format.name,
             layout=layout,
             rate=sr,
-            frame_size=out_stream.frame_size or 0,  # lossy codecs need fixed frame sizes
+            frame_size=out_stream.frame_size
+            or 0,  # lossy codecs need fixed frame sizes
         )
 
         def encode(frames):
@@ -58,7 +68,12 @@ def convert(src: str, dst: str, sr: int = 16000, codec: str = "pcm_s16le",
 class TranscriberWorker(BaseWorker):
     """Worker that processes transcription jobs from Redis queue."""
 
-    def __init__(self, settings: Settings, name: str = "transcribe-wrk", queue_name: str = "transcribe"):
+    def __init__(
+        self,
+        settings: Settings,
+        name: str = "transcribe-wrk",
+        queue_name: str = "transcribe",
+    ):
         """Initialize transcriber worker.
 
         Args:
@@ -67,7 +82,7 @@ class TranscriberWorker(BaseWorker):
         """
         # Initialize components once in constructor
         self.job_manager = JobManager(settings.redis, settings.job)
-        self.file_handler = FileHandler(settings.upload_dir, settings.job)
+        self.file_handler = FileHandler(settings.worker.upload_dir, settings.job)
         self.transcriber = ZipformerSSLTranscriber(settings.worker.model_path)
 
         # Pass the process method and settings to base worker
@@ -94,59 +109,80 @@ class TranscriberWorker(BaseWorker):
         """
         logger.info("processing_transcription_job", job_id=job_id)
 
+        def mark_job_error(job_id_: str, e_: Exception):
+            logger.error("job_processing_error", job_id=job_id_, error=str(e_))
+
+            try:
+                job = self.job_manager.get_job(job_id_)
+                if job:
+                    job.status = JobStatus.SERVICE_ERROR
+                    job.error = str(e_)
+                    job.error_code = ErrorCode.SERVICE_ERROR
+                    self.job_manager.update_job(job)
+                    self.job_manager.publish_job_update(job_id, job)
+            except Exception as update_error_:
+                logger.error(
+                    "failed_to_update_job_status",
+                    job_id=job_id,
+                    error=str(update_error_),
+                )
+
         try:
             # Get job details
             job = self.job_manager.get_job(job_id)
             if not job:
                 raise JobProcessingError(job_id, "Job not found in Redis")
 
-            # Update status to WORKING
-            job.status = JobStatus.TR_TRANSCRIPTION
-            job.progress = 40
-            job.error = None
-            job.error_code = None
+            def update_job_status(job_, status, progress):
+                job_.status = status
+                job_.progress = progress
+                job_.error = None
+                job_.error_code = None
+                self.job_manager.update_job(job_)
+                self.job_manager.publish_job_update(job_id, job_)
+                logger.info(
+                    "job_status_updated",
+                    job_id=job_id,
+                    status=status.value,
+                    progress=progress,
+                )
+                return job_
+
             job.available_results = []
-            self.job_manager.update_job(job)
-            self.job_manager.publish_job_update(job_id, job)
-            logger.info("job_status_updated", job_id=job_id, status=job.status.value)
+            job = update_job_status(job, JobStatus.TR_TRANSCRIPTION, 10)
 
             # Get audio file path
             file_path = job.file_path
             ext = Path(file_path).suffix.lower()
             if ext not in [".wav", ".mp3"]:
                 wanted = file_path + ".wav"
-                logger.info("converting_audio_file", job_id=job_id, from_ext=ext, to_ext=".wav")
+                logger.info(
+                    "converting_audio_file", job_id=job_id, from_ext=ext, to_ext=".wav"
+                )
                 convert(file_path, wanted)
                 file_path = wanted
 
-            job.progress = 50
-            self.job_manager.update_job(job)
-            self.job_manager.publish_job_update(job_id, job)
+            job = update_job_status(job, JobStatus.TR_TRANSCRIPTION, 50)
 
             logger.info("loading_audio_file", job_id=job_id, file_path=file_path)
 
             # Perform transcription
             logger.info("starting_transcription", job_id=job_id)
-            result: Transcription = self.transcriber.transcribe(file_path)
+            result = self.transcriber.transcribe(file_path)
             logger.info("transcription_completed", job_id=job_id)
 
-            job.status = JobStatus.TR_RESULT_MAKE
-            job.progress = 90
-            self.job_manager.update_job(job)
-            self.job_manager.publish_job_update(job_id, job)
-            logger.info("job_status_updated", job_id=job_id, status=job.status.value)
+            job = update_job_status(job, JobStatus.TR_RESULT_MAKE, 90)
 
             # Update progress and result
             job.status = JobStatus.COMPLETED
             job.result = result.get("text")
             duration = get_duration(file_path)
             job.lattice_result = make_lattice(result, duration)
-            job.available_results = [Results.RESULT_FINAL_TXT.value, Results.LATTICE_RESULT.value]
-            job.progress = 100
-            job.error = None
-            job.error_code = None
-            self.job_manager.update_job(job)
-            self.job_manager.publish_job_update(job_id, job)
+            job.available_results = [
+                Results.RESULT_FINAL_TXT.value,
+                Results.LATTICE_RESULT.value,
+            ]
+            _ = update_job_status(job, JobStatus.COMPLETED, 100)
 
             logger.info(
                 "job_completed",
@@ -156,67 +192,31 @@ class TranscriberWorker(BaseWorker):
 
             return {
                 "job_id": job_id,
-                "status": "completed",
-                "result": result,
             }
 
         except JobProcessingError as e:
-            logger.error("job_processing_error", job_id=job_id, error=str(e))
-            try:
-                job = self.job_manager.get_job(job_id)
-                if job:
-                    job.status = JobStatus.SERVICE_ERROR
-                    job.error = str(e)
-                    job.error_code = ErrorCode.SERVICE_ERROR
-                    self.job_manager.update_job(job)
-                    self.job_manager.publish_job_update(job_id, job)
-            except Exception as update_error:
-                logger.error(
-                    "failed_to_update_job_status",
-                    job_id=job_id,
-                    error=str(update_error),
-                )
+            mark_job_error(job_id, e)
             raise
-
         except Exception as e:
-            logger.error(
-                "unexpected_error_during_transcription",
-                job_id=job_id,
-                error=str(e),
-                exc_info=True,
-            )
-            try:
-                job = self.job_manager.get_job(job_id)
-                if job:
-                    job.status = JobStatus.SERVICE_ERROR
-                    job.error = str(e)
-                    job.error_code = ErrorCode.SERVICE_ERROR
-                    self.job_manager.update_job(job)
-                    self.job_manager.publish_job_update(job_id, job)
-            except Exception as update_error:
-                logger.error(
-                    "failed_to_update_job_status",
-                    job_id=job_id,
-                    error=str(update_error),
-                )
+            mark_job_error(job_id, e)
             raise JobProcessingError(job_id, str(e))
 
 
 def make_lattice(data: Transcription, duration: float | None) -> str:
     """
-    Convert transcription data to lattice format.
-    Args:
-        data: Transcription data containing tokens and timestamps
-        duration: Duration of the audio file in seconds
+        Convert transcription data to lattice format.
+        Args:
+            data: Transcription data containing tokens and timestamps
+            duration: Duration of the audio file in seconds
 
-    Returns:
-        Lattice formatted string
+        Returns:
+            Lattice formatted string
 
-# 1 S0000
-1 0 0.6 piktžolės
-1 0.6 0.76 ir
-1 0.76 1.4 nesėtos
-1 1.4 1.8 auga
+    # 1 S0000
+    1 0 0.6 piktžolės
+    1 0.6 0.76 ir
+    1 0.76 1.4 nesėtos
+    1 1.4 1.8 auga
     """
 
     def fmt(x: float) -> str:

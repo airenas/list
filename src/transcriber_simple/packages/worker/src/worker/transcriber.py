@@ -82,7 +82,10 @@ class ZipformerSSLTranscriber(TranscriberBase):
         """Return the transcript with file-relative token emission times."""
         self.logger.info("detecting_speech_regions", audio_length=len(audio))
         speech = get_speech_timestamps(
-            torch.from_numpy(audio), self.vad, sampling_rate=SAMPLE_RATE, return_seconds=False
+            torch.from_numpy(audio),
+            self.vad,
+            sampling_rate=SAMPLE_RATE,
+            return_seconds=False,
         )
         self.logger.info("detected_speech_regions", num_regions=len(speech))
         chunks = _make_chunks(speech, len(audio))
@@ -90,7 +93,7 @@ class ZipformerSSLTranscriber(TranscriberBase):
         tokens = []
         inference_seconds = 0.0
         for offset in range(0, len(chunks), CHUNKS_PER_BATCH):
-            group = chunks[offset:offset + CHUNKS_PER_BATCH]
+            group = chunks[offset : offset + CHUNKS_PER_BATCH]
             results = self.asr.transcribe_detailed(
                 [(audio[start:end], SAMPLE_RATE) for start, end in group]
             )
@@ -111,7 +114,8 @@ class ZipformerSSLTranscriber(TranscriberBase):
         pieces = [token for token, _ in tokens]
         return _make_transcription(
             self.asr.sp.decode([piece.replace(" ", "▁") for piece in pieces]),
-            pieces, [time for _, time in tokens],
+            pieces,
+            [time for _, time in tokens],
         )
 
 
@@ -134,6 +138,7 @@ def _make_chunks(speech, audio_length):
             cores.append((start, part_end))
             start = part_end
 
-    return [(max(0, start - context), min(audio_length, end + context))
-            for start, end in cores]
-
+    return [
+        (max(0, start - context), min(audio_length, end + context))
+        for start, end in cores
+    ]

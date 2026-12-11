@@ -27,9 +27,7 @@ class TestCleanerWorker:
     def test_worker_custom_initialization(self):
         """Test worker initializes with custom parameters."""
         worker = CleanerWorker(
-            settings=Settings(),
-            name="test-cleaner",
-            queue_name="delete"
+            settings=Settings(), name="test-cleaner", queue_name="delete"
         )
 
         assert worker.name == "test-cleaner"
@@ -42,11 +40,13 @@ class TestCleanerWorker:
         worker = CleanerWorker(settings=Settings())
 
         with (
-            patch('worker.base_worker.redis.Redis') as mock_redis,
-            patch('worker.base_worker.time.sleep'),
+            patch("worker.base_worker.redis.Redis") as mock_redis,
+            patch("worker.base_worker.time.sleep"),
             pytest.raises(RuntimeError, match="Connection refused"),
         ):
-            mock_redis.return_value.ping.side_effect = RuntimeError("Connection refused")
+            mock_redis.return_value.ping.side_effect = RuntimeError(
+                "Connection refused"
+            )
             worker.start()
 
         assert mock_redis.call_count == 5
@@ -77,12 +77,12 @@ class TestCleanerWorker:
         """Test worker establishes Redis connection on start."""
         worker = CleanerWorker(settings=Settings())
 
-        with patch('worker.base_worker.redis.Redis') as mock_redis_class:
+        with patch("worker.base_worker.redis.Redis") as mock_redis_class:
             mock_redis = mock_redis_class.return_value
             with patch.object(
                 worker,
-                '_process_jobs',
-                side_effect=lambda: setattr(worker, 'running', False),
+                "_process_jobs",
+                side_effect=lambda: setattr(worker, "running", False),
             ) as process_jobs:
                 worker.start()
 
@@ -106,7 +106,9 @@ class TestCleanerWorker:
         worker.file_handler = MagicMock()
         worker.job_manager = MagicMock()
 
-        with patch("worker.cleaner_worker.time.monotonic", side_effect=[100, 3699, 3700]):
+        with patch(
+            "worker.cleaner_worker.time.monotonic", side_effect=[100, 3699, 3700]
+        ):
             worker._on_poll()
             worker._on_poll()
             worker._on_poll()

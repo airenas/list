@@ -6,7 +6,15 @@ import uuid
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import (
+    FastAPI,
+    UploadFile,
+    File,
+    Form,
+    HTTPException,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import JSONResponse, FileResponse
 from starlette.responses import Response
 
@@ -22,7 +30,8 @@ from common.job_queue import JobManager
 from common.logging_config import get_logger, LoggerMixin
 from common.models import (
     JobStatus,
-    TranscriptionJob, Results,
+    TranscriptionJob,
+    Results,
 )
 from gateway.config import Settings
 from gateway.models import StatusResponse, UploadResponse, CleanResponse
@@ -62,8 +71,7 @@ class APIServer(LoggerMixin):
     """REST API server for transcriber service."""
 
     def __init__(self, settings: Settings):
-        """Initialize API server.
-        """
+        """Initialize API server."""
         self.settings = settings
         self.path_prefix = settings.server.path_prefix
         self.app = FastAPI(
@@ -72,7 +80,9 @@ class APIServer(LoggerMixin):
             version="0.1.0",
         )
         self.job_manager: JobManager | None = None
-        self.file_handler = FileHandler(upload_dir=settings.server.upload_dir, job_settings=settings.job)
+        self.file_handler = FileHandler(
+            upload_dir=settings.server.upload_dir, job_settings=settings.job
+        )
         self._setup_routes()
         self._setup_exception_handlers()
 
@@ -85,8 +95,9 @@ class APIServer(LoggerMixin):
         async def startup():
             """Initialize connections on startup."""
             try:
-                self.job_manager = JobManager(redis_settings=self.settings.redis,
-                                              job_settings=self.settings.job)
+                self.job_manager = JobManager(
+                    redis_settings=self.settings.redis, job_settings=self.settings.job
+                )
                 self.logger.info("api_server_started")
             except Exception as e:
                 self.logger.error("failed_to_start_server", error=str(e))
@@ -107,9 +118,9 @@ class APIServer(LoggerMixin):
             summary="Upload audio file for transcription",
         )
         async def upload(
-                recognizer: Optional[str] = Form(None),
-                numberOfSpeakers: Optional[int] = Form(None),
-                file: UploadFile = File(...),
+            recognizer: Optional[str] = Form(None),
+            numberOfSpeakers: Optional[int] = Form(None),
+            file: UploadFile = File(...),
         ):
             """Upload audio file and queue for transcription.
 
@@ -216,103 +227,243 @@ class APIServer(LoggerMixin):
 
         @self.app.websocket(f"{self.path_prefix}/status.service/subscribe")
         async def websocket_status(websocket: WebSocket):
-            """WebSocket endpoint for real-time job status updates using Redis pub/sub.
-
-            First message should contain the job_id to monitor.
-            Subsequent messages are status updates published by workers:
-                {"id": str, "status": str, "created_at": str, "started_at": str, "completed_at": str, "progress": int}
-            """
             if not self.job_manager:
                 await websocket.close(code=1011, reason="Service unavailable")
                 return
-
             await websocket.accept()
             pubsub = None
             job_id = None
-
             try:
-                # Receive job ID as first message
-                job_id = await websocket.receive_text()
+                job_id = (await asyncio.wait_for(websocket.receive_text(), 5)).strip()
                 self.logger.info("websocket_status_connected", job_id=job_id)
 
-                # Verify job exists and send initial status
-                job = self.job_manager.get_job(job_id)
+                # subscribe FIRST, then read current state (sync calls, run in threads)
+                pubsub = await asyncio.to_thread(
+                    self.job_manager.subscribe_job_updates, job_id
+                )
+                job = await asyncio.to_thread(self.job_manager.get_job, job_id)
                 if not job:
-                    await websocket.send_json({
-                        "error": "Job not found",
-                        "id": job_id
-                    })
+                    await websocket.send_json({"error": "Job not found", "id": job_id})
                     await websocket.close(code=1008, reason="Job not found")
                     return
 
-                # Send initial status
-                status_dict = to_status_response(job).model_dump()
-                self.logger.info("websocket_status_initial", job_id=job_id, status=status_dict)
-                await websocket.send_json(status_dict)
+                self.logger.info(
+                    "websocket_status_initial", job_id=job_id, status=job.status.value
+                )
+                await websocket.send_json(to_status_response(job).model_dump())
 
-                # If job already finished, close connection
-                if job.status in [JobStatus.COMPLETED, JobStatus.SERVICE_ERROR]:
-                    self.logger.info("websocket_status_finished", job_id=job_id, status=job.status)
-                    await websocket.close(code=1000, reason="Job finished")
+                if job.status in (JobStatus.COMPLETED, JobStatus.SERVICE_ERROR):
+                    self.logger.info(
+                        "exit_websocket", job_id=job_id, status=job.status.value
+                    )
+                    await websocket.close(code=1000)
                     return
 
-                # Subscribe to job updates via Redis pub/sub with non-blocking timeout
-                pubsub = self.job_manager.subscribe_job_updates(job_id)
-                pubsub.connection_pool.connection_kwargs['socket_timeout'] = 1.0
+                async def pump():
+                    last_msg = None
+                    while True:
+                        msg = await asyncio.to_thread(
+                            pubsub.get_message,
+                            ignore_subscribe_messages=True,
+                            timeout=5.0,
+                        )
+                        if msg is None:
+                            # fallback in case a pub/sub message was missed
+                            j = await asyncio.to_thread(
+                                self.job_manager.get_job, job_id
+                            )
+                            if j is None:
+                                return
+                        else:
+                            j = TranscriptionJob.model_validate(json.loads(msg["data"]))
 
-                # Listen for updates with timeout to avoid blocking
-                while True:
-                    # Use get_message with timeout instead of blocking listen()
-                    message = pubsub.get_message(timeout=1.0)
+                        if last_msg == j:
+                            self.logger.info(
+                                "websocket_status_update skip (same)",
+                                job_id=job_id,
+                                status=j.status.value,
+                            )
+                            continue
+                        last_msg = j
+                        self.logger.info(
+                            "websocket_status_update",
+                            job_id=job_id,
+                            status=j.status.value,
+                        )
+                        await websocket.send_json(to_status_response(j).model_dump())
+                        if j.status in (JobStatus.COMPLETED, JobStatus.SERVICE_ERROR):
+                            self.logger.info(
+                                "exit_websocket", job_id=job_id, status=j.status.value
+                            )
+                            return
 
-                    if message and message['type'] == 'message':
-                        try:
-                            # Parse job update from message
-                            job_data = json.loads(message['data'])
-                            job = TranscriptionJob.model_validate(job_data)
+                async def watch_client():
+                    while True:
+                        text = (
+                            await websocket.receive_text()
+                        )  # raises WebSocketDisconnect
+                        self.logger.info("websocket_status_initial", text=text)
 
-                            status_dict = to_status_response(job).model_dump()
-                            self.logger.info("websocket_status_update", job_id=job_id, status=status_dict)
-                            await websocket.send_json(status_dict)
+                tasks = [
+                    asyncio.create_task(pump()),
+                    asyncio.create_task(watch_client()),
+                ]
+                done, pending = await asyncio.wait(
+                    tasks, return_when=asyncio.FIRST_COMPLETED
+                )
+                for t in pending:
+                    t.cancel()
+                for t in done:
+                    t.result()
 
-                            # Stop if job is finished
-                            if job.status in [JobStatus.COMPLETED, JobStatus.SERVICE_ERROR]:
-                                self.logger.info("websocket_status_finished", job_id=job_id, status=job.status)
-                                await websocket.close(code=1000, reason="Job finished")
-                                break
+                self.logger.info("exit_websocket", job_id=job_id)
 
-                        except json.JSONDecodeError as e:
-                            self.logger.error("failed_to_parse_job_update", job_id=job_id, error=str(e))
-                            await websocket.send_json({
-                                "error": "Invalid job update format",
-                                "id": job_id
-                            })
-                        except Exception as e:
-                            self.logger.error("websocket_status_error", job_id=job_id, error=str(e))
-                            await websocket.send_json({
-                                "error": str(e),
-                                "id": job_id
-                            })
-
-                    # Allow other tasks to run
-                    await asyncio.sleep(0.01)
+                await websocket.close(code=1000, reason="Job finished")
 
             except WebSocketDisconnect:
-                self.logger.info("websocket_status_disconnected", job_id=job_id if job_id else "unknown")
+                self.logger.info("websocket_status_disconnected", job_id=job_id)
             except Exception as e:
-                self.logger.error("websocket_status_failed", error=str(e))
+                self.logger.error(
+                    "websocket_status_failed", job_id=job_id, error=str(e)
+                )
                 try:
-                    await websocket.close(code=1011, reason="Server error")
-                except:
+                    await websocket.close(code=1011)
+                except Exception:
                     pass
             finally:
-                # Clean up subscription
                 if pubsub:
                     try:
-                        pubsub.close()
-                        self.logger.debug("pubsub_closed", job_id=job_id if 'job_id' in locals() else "unknown")
+
+                        def unsubscribe_and_close():
+                            pubsub.unsubscribe()
+                            pubsub.close()
+                            self.logger.info("closed pubsub", job_id=job_id)
+
+                        await asyncio.to_thread(unsubscribe_and_close)
                     except Exception as e:
-                        self.logger.error("failed_to_close_pubsub", error=str(e))
+                        self.logger.error(
+                            "failed_to_close_pubsub", job_id=job_id, error=str(e)
+                        )
+
+        # @self.app.websocket(f"{self.path_prefix}/status.service/subscribe")
+        # async def websocket_status(websocket: WebSocket):
+        #     """WebSocket endpoint for real-time job status updates using Redis pub/sub.
+        #
+        #     First message should contain the job_id to monitor.
+        #     Subsequent messages are status updates published by workers:
+        #         {"id": str, "status": str, "created_at": str, "started_at": str, "completed_at": str, "progress": int}
+        #     """
+        #     if not self.job_manager:
+        #         await websocket.close(code=1011, reason="Service unavailable")
+        #         return
+        #
+        #     await websocket.accept()
+        #     pubsub = None
+        #     job_id = None
+        #
+        #     try:
+        #         # Receive job ID as first message
+        #         job_id = (await asyncio.wait_for(websocket.receive_text(), 5)).strip()
+        #         self.logger.info("websocket_status_connected", job_id=job_id)
+        #
+        #         # Verify job exists and send initial status
+        #         job = self.job_manager.get_job(job_id)
+        #         if not job:
+        #             await websocket.send_json({"error": "Job not found", "id": job_id})
+        #             await websocket.close(code=1008, reason="Job not found")
+        #             return
+        #
+        #         # Send initial status
+        #         status_dict = to_status_response(job).model_dump()
+        #         self.logger.info(
+        #             "websocket_status_initial", job_id=job_id, status=status_dict
+        #         )
+        #         await websocket.send_json(status_dict)
+        #
+        #         # If job already finished, close connection
+        #         if job.status in [JobStatus.COMPLETED, JobStatus.SERVICE_ERROR]:
+        #             self.logger.info(
+        #                 "websocket_status_finished", job_id=job_id, status=job.status
+        #             )
+        #             await websocket.close(code=1000, reason="Job finished")
+        #             return
+        #
+        #         # Subscribe to job updates via Redis pub/sub with non-blocking timeout
+        #         pubsub = self.job_manager.subscribe_job_updates(job_id)
+        #         pubsub.connection_pool.connection_kwargs["socket_timeout"] = 1.0
+        #
+        #         # Listen for updates with timeout to avoid blocking
+        #         while True:
+        #             # Use get_message with timeout instead of blocking listen()
+        #             message = pubsub.get_message(timeout=1.0)
+        #
+        #             if message and message["type"] == "message":
+        #                 try:
+        #                     # Parse job update from message
+        #                     job_data = json.loads(message["data"])
+        #                     job = TranscriptionJob.model_validate(job_data)
+        #
+        #                     status_dict = to_status_response(job).model_dump()
+        #                     self.logger.info(
+        #                         "websocket_status_update",
+        #                         job_id=job_id,
+        #                         status=status_dict,
+        #                     )
+        #                     await websocket.send_json(status_dict)
+        #
+        #                     # Stop if job is finished
+        #                     if job.status in [
+        #                         JobStatus.COMPLETED,
+        #                         JobStatus.SERVICE_ERROR,
+        #                     ]:
+        #                         self.logger.info(
+        #                             "websocket_status_finished",
+        #                             job_id=job_id,
+        #                             status=job.status,
+        #                         )
+        #                         await websocket.close(code=1000, reason="Job finished")
+        #                         break
+        #
+        #                 except json.JSONDecodeError as e:
+        #                     self.logger.error(
+        #                         "failed_to_parse_job_update",
+        #                         job_id=job_id,
+        #                         error=str(e),
+        #                     )
+        #                     await websocket.send_json(
+        #                         {"error": "Invalid job update format", "id": job_id}
+        #                     )
+        #                 except Exception as e:
+        #                     self.logger.error(
+        #                         "websocket_status_error", job_id=job_id, error=str(e)
+        #                     )
+        #                     await websocket.send_json({"error": str(e), "id": job_id})
+        #
+        #             # Allow other tasks to run
+        #             await asyncio.sleep(0.01)
+        #
+        #     except WebSocketDisconnect:
+        #         self.logger.info(
+        #             "websocket_status_disconnected",
+        #             job_id=job_id if job_id else "unknown",
+        #         )
+        #     except Exception as e:
+        #         self.logger.error("websocket_status_failed", error=str(e))
+        #         try:
+        #             await websocket.close(code=1011, reason="Server error")
+        #         except:
+        #             pass
+        #     finally:
+        #         # Clean up subscription
+        #         if pubsub:
+        #             try:
+        #                 pubsub.close()
+        #                 self.logger.debug(
+        #                     "pubsub_closed",
+        #                     job_id=job_id if "job_id" in locals() else "unknown",
+        #                 )
+        #             except Exception as e:
+        #                 self.logger.error("failed_to_close_pubsub", error=str(e))
 
         @self.app.get(
             f"{self.path_prefix}/audio/{{job_id}}",
@@ -351,7 +502,9 @@ class APIServer(LoggerMixin):
                     path=audio_path,
                     media_type="audio/wav",
                     filename=audio_path.name,
-                    headers={"Content-Disposition": f"attachment; filename={audio_path.name}"},
+                    headers={
+                        "Content-Disposition": f"attachment; filename={audio_path.name}"
+                    },
                 )
             except JobNotFoundError as e:
                 raise HTTPException(status_code=404, detail=e.message)
@@ -412,10 +565,14 @@ class APIServer(LoggerMixin):
             except JobNotFoundError as e:
                 raise HTTPException(status_code=404, detail=e.message)
             except HTTPException as e:
-                self.logger.error("get_result_file_failed", job_id=job_id, name=name, error=str(e))
+                self.logger.error(
+                    "get_result_file_failed", job_id=job_id, name=name, error=str(e)
+                )
                 raise e
             except Exception as e:
-                self.logger.error("get_result_file_failed", job_id=job_id, name=name, error=str(e))
+                self.logger.error(
+                    "get_result_file_failed", job_id=job_id, name=name, error=str(e)
+                )
                 raise HTTPException(status_code=500, detail="Failed to get result file")
 
         @self.app.delete(
@@ -449,7 +606,9 @@ class APIServer(LoggerMixin):
                 self.job_manager.enqueue_delete(job_id)
                 self.logger.info("delete_job_queued", job_id=job_id)
 
-                return CleanResponse(message=f"Cleanup queued for job {job_id}", cleaned_count=1)
+                return CleanResponse(
+                    message=f"Cleanup queued for job {job_id}", cleaned_count=1
+                )
             except JobNotFoundError as e:
                 raise HTTPException(status_code=404, detail=e.message)
             except RedisConnectionError as e:

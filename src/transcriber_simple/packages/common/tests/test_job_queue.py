@@ -20,7 +20,9 @@ def job_manager():
         with patch("common.job_queue.redis.Redis"):
             redis_settings = RedisSettings()
             job_settings = JobSettings()
-            manager = JobManager(redis_settings=redis_settings, job_settings=job_settings)
+            manager = JobManager(
+                redis_settings=redis_settings, job_settings=job_settings
+            )
             manager.redis_conn = MagicMock()
             manager.redis_conn.ping = MagicMock()
             manager.queue_transcribe = MagicMock()
@@ -53,7 +55,9 @@ class TestJobManager:
 
         assert job_id == "test-job-123"
         job_manager.redis_conn.set.assert_called_once()
-        job_manager.redis_conn.rpush.assert_called_once_with("queue:transcribe", "test-job-123")
+        job_manager.redis_conn.rpush.assert_called_once_with(
+            "queue:transcribe", "test-job-123"
+        )
 
     def test_enqueue_transcribe_with_generated_id(self, job_manager):
         """Test enqueue transcribe with generated job ID."""
@@ -85,7 +89,9 @@ class TestJobManager:
         job_manager.enqueue_delete("test-job-id")
 
         job_manager.get_job.assert_called_once_with("test-job-id")
-        job_manager.redis_conn.rpush.assert_called_once_with("queue:delete", "test-job-id")
+        job_manager.redis_conn.rpush.assert_called_once_with(
+            "queue:delete", "test-job-id"
+        )
 
     def test_enqueue_delete_job_not_found(self, job_manager):
         """Test delete enqueue when job doesn't exist."""
@@ -150,5 +156,3 @@ class TestJobManager:
         assert job_manager.remove_expired_queue_entries() == 3
         assert job_manager.redis_conn.lrange("queue:transcribe", 0, -1) == ["live"]
         assert job_manager.redis_conn.lrange("queue:delete", 0, -1) == ["live"]
-
-
