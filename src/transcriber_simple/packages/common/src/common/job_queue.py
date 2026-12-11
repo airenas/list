@@ -59,6 +59,13 @@ class JobManager(LoggerMixin):
             self.logger.error("failed_to_connect_redis", error=str(e))
             raise RedisConnectionError(str(e))
 
+    def close(self) -> None:
+        """Close the Redis client and its connection pool."""
+        try:
+            self.redis_conn.close()
+        finally:
+            self.connection_pool.disconnect()
+
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential(multiplier=1, min=2, max=10),

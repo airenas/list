@@ -2,7 +2,7 @@
 
 import pytest
 from io import BytesIO
-from unittest.mock import MagicMock, AsyncMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from fastapi.testclient import TestClient
 from numpy.f2py.crackfortran import ignorecontains
 
@@ -44,6 +44,18 @@ def client(api_server):
 def client_with_real_file_handler(api_server_with_real_file_handler):
     """Create test client with real file handler."""
     return TestClient(api_server_with_real_file_handler.get_app())
+
+
+def test_shutdown_closes_job_manager(api_server):
+    """Test API shutdown closes its Redis-backed job manager."""
+    job_manager = MagicMock()
+    with (
+        patch("gateway.api.JobManager", return_value=job_manager),
+        TestClient(api_server.get_app()),
+    ):
+        pass
+
+    job_manager.close.assert_called_once_with()
 
 
 class TestUploadEndpoint:

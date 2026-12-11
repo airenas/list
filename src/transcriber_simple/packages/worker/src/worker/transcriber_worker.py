@@ -59,7 +59,7 @@ class TranscriberWorker(BaseWorker):
                 raise JobProcessingError(job_id, "Job not found in Redis")
 
             # Update status to WORKING
-            job.status = JobStatus.WORKING
+            job.status = JobStatus.TR_TRANSCRIPTION
             job.progress = 20
             self.job_manager.update_job(job)
             self.job_manager.publish_job_update(job_id, job)

@@ -29,6 +29,15 @@ def job_manager():
 class TestJobManager:
     """Tests for JobManager."""
 
+    def test_close_releases_redis_resources(self, job_manager):
+        """Test closing the manager releases its client and connection pool."""
+        job_manager.connection_pool = MagicMock()
+
+        job_manager.close()
+
+        job_manager.redis_conn.close.assert_called_once_with()
+        job_manager.connection_pool.disconnect.assert_called_once_with()
+
     def test_enqueue_transcribe_success(self, job_manager):
         """Test successful transcribe job enqueueing."""
         job_manager.redis_conn.set = MagicMock()

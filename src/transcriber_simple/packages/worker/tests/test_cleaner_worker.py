@@ -1,13 +1,10 @@
 """Tests for cleaner worker."""
 
-import pytest
 from unittest.mock import MagicMock, patch
-from datetime import datetime, timezone
 
+import pytest
 from worker.cleaner_worker import CleanerWorker
-from common.models import JobStatus, TranscriptionJob
-from common.exceptions import JobNotFoundError
-from worker.config import settings
+from worker.config import Settings
 
 
 class TestCleanerWorker:
@@ -15,9 +12,9 @@ class TestCleanerWorker:
 
     def test_worker_initialization(self):
         """Test worker initializes with correct defaults."""
-        worker = CleanerWorker()
+        worker = CleanerWorker(settings=Settings())
 
-        assert worker.name == "cleaner-worker"
+        assert worker.name == "cleaner-wrk"
         assert worker.queue_name == "delete"
         assert worker.running is False
         assert worker.redis_conn is None
@@ -25,6 +22,7 @@ class TestCleanerWorker:
     def test_worker_custom_initialization(self):
         """Test worker initializes with custom parameters."""
         worker = CleanerWorker(
+            settings=Settings(),
             name="test-cleaner",
             queue_name="delete"
         )
@@ -36,19 +34,22 @@ class TestCleanerWorker:
 
     def test_worker_redis_connection_error(self):
         """Test worker handles Redis connection errors."""
-        worker = CleanerWorker()
+        worker = CleanerWorker(settings=Settings())
 
-        with patch('redis.Redis') as mock_redis:
-            mock_redis.return_value.ping.side_effect = Exception("Connection refused")
+        with (
+            patch('worker.base_worker.redis.Redis') as mock_redis,
+            patch('worker.base_worker.time.sleep'),
+            pytest.raises(RuntimeError, match="Connection refused"),
+        ):
+            mock_redis.return_value.ping.side_effect = RuntimeError("Connection refused")
+            worker.start()
 
-            with pytest.raises(Exception):
-                worker.start()
-
-            assert worker.running is False
+        assert mock_redis.call_count == 5
+        assert worker.running is False
 
     def test_worker_stop(self):
         """Test worker can be stopped gracefully."""
-        worker = CleanerWorker()
+        worker = CleanerWorker(settings=Settings())
         worker.redis_conn = MagicMock()
 
         worker.stop()
@@ -58,7 +59,7 @@ class TestCleanerWorker:
 
     def test_worker_stop_with_errors(self):
         """Test worker stop handles errors gracefully."""
-        worker = CleanerWorker()
+        worker = CleanerWorker(settings=Settings())
         worker.redis_conn = MagicMock()
         worker.redis_conn.close.side_effect = Exception("Close failed")
 
@@ -67,24 +68,30 @@ class TestCleanerWorker:
 
         assert worker.running is False
 
-    @patch('worker.base_worker.redis.Redis')
-    def test_worker_start_connection(self, mock_redis_class):
+    def test_worker_start_connection(self):
         """Test worker establishes Redis connection on start."""
-        mock_redis = MagicMock()
-        mock_redis.ping.return_value = True
-        mock_redis.blpop.return_value = None  # No messages, loop returns
-        mock_redis_class.return_value = mock_redis
+        worker = CleanerWorker(settings=Settings())
 
-        worker = CleanerWorker()
+        with patch('worker.base_worker.redis.Redis') as mock_redis_class:
+            mock_redis = mock_redis_class.return_value
+            with patch.object(
+                worker,
+                '_process_jobs',
+                side_effect=lambda: setattr(worker, 'running', False),
+            ) as process_jobs:
+                worker.start()
 
-        # Mock the _process_jobs method to avoid actual loop
-        with patch.object(worker, '_process_jobs'):
-            with patch('time.sleep'):  # Avoid actual delays in retry
-                try:
-                    worker.start()
-                except Exception:
-                    pass  # Expected since we're not fully mocking
-
-        # Verify Redis connection was attempted
-        mock_redis_class.assert_called()
-        mock_redis.ping.assert_called()
+        mock_redis_class.assert_called_once_with(
+            host=worker.settings.redis.host,
+            port=worker.settings.redis.port,
+            db=worker.settings.redis.db,
+            password=worker.settings.redis.password,
+            socket_timeout=worker.settings.redis.socket_timeout,
+            socket_connect_timeout=worker.settings.redis.socket_connect_timeout,
+            socket_keepalive=worker.settings.redis.socket_keepalive,
+            decode_responses=True,
+        )
+        mock_redis.ping.assert_called_once_with()
+        mock_redis.close.assert_called_once_with()
+        process_jobs.assert_called_once_with()
+        assert worker.running is False

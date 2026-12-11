@@ -1,11 +1,10 @@
 """Tests for worker application."""
 
-import pytest
-import multiprocessing
 import signal
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 from worker.app import WorkerApp
+from worker.config import Settings
 
 
 class TestWorkerApp:
@@ -13,7 +12,8 @@ class TestWorkerApp:
 
     def test_app_initialization(self):
         """Test worker app initializes correctly."""
-        app = WorkerApp()
+        settings = Settings()
+        app = WorkerApp(settings=settings)
 
         assert app.transcriber_process is None
         assert app.cleaner_process is None
@@ -22,7 +22,7 @@ class TestWorkerApp:
     def test_app_signal_handlers_registered(self):
         """Test that signal handlers are registered in _setup_signals."""
         with patch('signal.signal') as mock_signal:
-            app = WorkerApp()
+            app = WorkerApp(settings=Settings())
             app._setup_signals()
 
             # Verify signal handlers registered for SIGTERM and SIGINT
@@ -34,7 +34,7 @@ class TestWorkerApp:
 
     def test_app_handles_shutdown_signal(self):
         """Test app handles shutdown signals."""
-        app = WorkerApp()
+        app = WorkerApp(settings=Settings())
         app.running = True
         app.transcriber_process = MagicMock()
         app.cleaner_process = MagicMock()
@@ -52,7 +52,7 @@ class TestWorkerApp:
 
     def test_app_handles_interrupt_signal(self):
         """Test app handles interrupt signals."""
-        app = WorkerApp()
+        app = WorkerApp(settings=Settings())
         app.running = True
         app.transcriber_process = MagicMock()
         app.cleaner_process = MagicMock()
@@ -70,10 +70,10 @@ class TestWorkerApp:
     @patch('worker.app.uuid.uuid4')
     @patch('worker.app.multiprocessing.Process')
     def test_app_creates_worker_processes(
-        self,
-        mock_process_class,
-        mock_uuid,
-        mock_getenv,
+            self,
+            mock_process_class,
+            mock_uuid,
+            mock_getenv,
     ):
         """Test app creates worker processes with unique names."""
         mock_process = MagicMock()
@@ -84,23 +84,22 @@ class TestWorkerApp:
         mock_getenv.return_value = "localhost"
         mock_uuid.return_value = "12345678-1234-1234-1234-123456789012"
 
-        app = WorkerApp()
+        app = WorkerApp(settings=Settings())
         app._setup_signals = MagicMock()
 
         # Test setup
-        with patch('sys.exit'):
-            with patch('multiprocessing.Process.join'):
-                try:
-                    app.start()
-                except (SystemExit, KeyboardInterrupt):
-                    pass
+        with patch('sys.exit'), patch('multiprocessing.Process.join'):
+            try:
+                app.start()
+            except (SystemExit, KeyboardInterrupt):
+                pass
 
         # Verify processes were created
         assert mock_process_class.called
 
     def test_app_stop_gracefully(self):
         """Test app stops processes gracefully."""
-        app = WorkerApp()
+        app = WorkerApp(settings=Settings())
         app.running = True
         app.transcriber_process = MagicMock()
         app.cleaner_process = MagicMock()
@@ -119,7 +118,7 @@ class TestWorkerApp:
 
     def test_app_kill_processes_if_not_terminated(self):
         """Test app kills processes if terminate doesn't work."""
-        app = WorkerApp()
+        app = WorkerApp(settings=Settings())
         app.running = True
         app.transcriber_process = MagicMock()
         app.cleaner_process = MagicMock()
@@ -138,7 +137,7 @@ class TestWorkerApp:
 
     def test_app_stop_without_processes(self):
         """Test app can stop even if processes not initialized."""
-        app = WorkerApp()
+        app = WorkerApp(settings=Settings())
         app.running = True
 
         with patch('sys.exit') as mock_exit:
@@ -150,9 +149,9 @@ class TestWorkerApp:
     @patch('worker.app.configure_logging')
     @patch('worker.app.WorkerApp')
     def test_main_function(
-        self,
-        mock_app_class,
-        mock_configure_logging,
+            self,
+            mock_app_class,
+            mock_configure_logging,
     ):
         """Test main entry point initializes and starts app."""
         mock_app = MagicMock()
@@ -161,24 +160,24 @@ class TestWorkerApp:
         # Import and call main
         from worker.app import main
 
-        with patch('worker.app.settings.server.log_level', 'info'):
-            with patch('worker.app.logger'):
-                mock_app.start = MagicMock(side_effect=KeyboardInterrupt)
-                try:
-                    main()
-                except KeyboardInterrupt:
-                    pass
+        settings = Settings()
+        with patch('worker.app.Settings', return_value=settings), patch('worker.app.logger'):
+            mock_app.start = MagicMock(side_effect=KeyboardInterrupt)
+            try:
+                main()
+            except KeyboardInterrupt:
+                pass
 
         # Verify logging configured
-        mock_configure_logging.assert_called_once()
+        mock_configure_logging.assert_called_once_with(settings.worker.log_level)
 
         # Verify app created and started
-        mock_app_class.assert_called_once()
+        mock_app_class.assert_called_once_with(settings)
         mock_app.start.assert_called_once()
 
     def test_app_error_in_startup_stops_all(self):
         """Test that startup error stops all processes."""
-        app = WorkerApp()
+        app = WorkerApp(settings=Settings())
         app.running = True
         app.transcriber_process = MagicMock()
         app.cleaner_process = MagicMock()
@@ -186,22 +185,20 @@ class TestWorkerApp:
         app.cleaner_process.is_alive.return_value = True
 
         # Simulate startup error
-        with patch('sys.exit') as mock_exit:
+        with patch('sys.exit'):
             app._handle_shutdown(signal.SIGTERM, None)
 
             assert app.running is False
             app.transcriber_process.terminate.assert_called()
 
-    @patch('worker.app.settings')
     @patch('worker.app.os.getenv')
     @patch('worker.app.uuid.uuid4')
     @patch('worker.app.multiprocessing.Process')
     def test_app_starts_both_processes_concurrently(
-        self,
-        mock_process_class,
-        mock_uuid,
-        mock_getenv,
-        mock_settings,
+            self,
+            mock_process_class,
+            mock_uuid,
+            mock_getenv,
     ):
         """Test that app starts both worker processes concurrently."""
         # Setup mocks
@@ -214,17 +211,13 @@ class TestWorkerApp:
         mock_process_class.side_effect = [mock_transcriber, mock_cleaner]
         mock_getenv.return_value = "localhost"
         mock_uuid.return_value = "12345678-1234-1234-1234-123456789012"
-        mock_settings.redis.host = "localhost"
-        mock_settings.redis.port = 6379
+        app = WorkerApp(settings=Settings())
 
-        app = WorkerApp()
-
-        with patch('sys.exit'):
-            with patch.object(app, '_setup_signals'):
-                try:
-                    app.start()
-                except (SystemExit, KeyboardInterrupt):
-                    pass
+        with patch('sys.exit'), patch.object(app, '_setup_signals'):
+            try:
+                app.start()
+            except (SystemExit, KeyboardInterrupt):
+                pass
 
         # Verify both processes were created and started
         assert mock_process_class.call_count >= 2
@@ -238,9 +231,9 @@ class TestWorkerAppProcessFunctions:
     @patch('worker.app.configure_logging')
     @patch('worker.app.TranscriberWorker')
     def test_run_transcriber_process(
-        self,
-        mock_transcriber_class,
-        mock_configure_logging,
+            self,
+            mock_transcriber_class,
+            mock_configure_logging,
     ):
         """Test _run_transcriber_process function."""
         from worker.app import _run_transcriber_process
@@ -248,29 +241,30 @@ class TestWorkerAppProcessFunctions:
         mock_worker = MagicMock()
         mock_transcriber_class.return_value = mock_worker
 
-        with patch('worker.app.settings.server.log_level', 'info'):
-            with patch('worker.app.settings.redis.host', 'localhost'):
-                with patch('worker.app.settings.redis.port', 6379):
-                    # Mock the blocking start() call
-                    mock_worker.start = MagicMock(side_effect=KeyboardInterrupt)
-                    try:
-                        _run_transcriber_process("test-transcriber")
-                    except KeyboardInterrupt:
-                        pass
+        settings = Settings()
+        with patch('worker.app.Settings', return_value=settings):
+            # Mock the blocking start() call
+            mock_worker.start = MagicMock(side_effect=KeyboardInterrupt)
+            try:
+                _run_transcriber_process("test-transcriber")
+            except KeyboardInterrupt:
+                pass
 
         # Verify transcriber was created and started
         mock_transcriber_class.assert_called_with(
+            settings=settings,
             name="test-transcriber",
             queue_name="transcribe",
         )
+        mock_configure_logging.assert_called_once_with(settings.worker.log_level)
         mock_worker.start.assert_called_once()
 
     @patch('worker.app.configure_logging')
     @patch('worker.app.CleanerWorker')
     def test_run_cleaner_process(
-        self,
-        mock_cleaner_class,
-        mock_configure_logging,
+            self,
+            mock_cleaner_class,
+            mock_configure_logging,
     ):
         """Test _run_cleaner_process function."""
         from worker.app import _run_cleaner_process
@@ -278,19 +272,20 @@ class TestWorkerAppProcessFunctions:
         mock_worker = MagicMock()
         mock_cleaner_class.return_value = mock_worker
 
-        with patch('worker.app.settings.server.log_level', 'info'):
-            with patch('worker.app.settings.redis.host', 'localhost'):
-                with patch('worker.app.settings.redis.port', 6379):
-                    # Mock the blocking start() call
-                    mock_worker.start = MagicMock(side_effect=KeyboardInterrupt)
-                    try:
-                        _run_cleaner_process("test-cleaner")
-                    except KeyboardInterrupt:
-                        pass
+        settings = Settings()
+        with patch('worker.app.Settings', return_value=settings):
+            # Mock the blocking start() call
+            mock_worker.start = MagicMock(side_effect=KeyboardInterrupt)
+            try:
+                _run_cleaner_process("test-cleaner")
+            except KeyboardInterrupt:
+                pass
 
         # Verify cleaner was created and started
         mock_cleaner_class.assert_called_with(
+            settings=settings,
             name="test-cleaner",
             queue_name="delete",
         )
+        mock_configure_logging.assert_called_once_with(settings.worker.log_level)
         mock_worker.start.assert_called_once()
