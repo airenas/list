@@ -17,6 +17,7 @@ dependencies = [
     "tenacity>=8.2.0",
     "zipformer-lt",
     "torch>=2.4,<2.7",
+    "torchaudio>=2.4,<2.7",
     "silero-vad==6.3",
 ]
 
@@ -38,4 +39,4 @@ build-backend = "hatchling.build"
 packages = ["src/worker"]
 
 [tool.uv.sources]
-zipformer-lt = { git = "ssh://git@github.com/Intelektika/OmnivoiceLT.git", subdirectory = "asr/skriptai/zipformer_lt", branch = "main" }
+zipformer-lt = { git = "https://github.com/airenas/OmnivoiceLT.git", subdirectory = "asr/skriptai/zipformer_lt", branch = "main" }

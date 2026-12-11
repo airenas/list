@@ -14,6 +14,8 @@ build-backend = "hatchling.build"
 skip = true
 
 [tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchaudio = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 transcriber-simple-common = { workspace = true }
 transcriber-simple-worker = { workspace = true }
 transcriber-simple-gateway = { workspace = true }
@@ -34,3 +36,9 @@ testpaths = ["packages"]
 addopts = "--import-mode=importlib"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
