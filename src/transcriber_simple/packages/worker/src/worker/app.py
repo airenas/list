@@ -7,12 +7,27 @@ import sys
 import uuid
 from typing import Optional
 
-from common.logging_config import configure_logging, get_logger, LoggerMixin
+from common.logging_config import LoggerMixin, configure_logging, get_logger
+from worker.base_worker import BaseWorker
 from worker.cleaner_worker import CleanerWorker
 from worker.config import Settings
 from worker.transcriber_worker import TranscriberWorker
 
 logger = get_logger(__name__)
+
+
+def _reset_worker_process_signals() -> None:
+    """Prevent worker children from inheriting the parent app's signal handler."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+
+def _install_worker_shutdown_handler(worker: BaseWorker) -> None:
+    """Stop only this worker when its parent requests termination."""
+    def handle_shutdown(signum, frame) -> None:
+        worker.running = False
+
+    signal.signal(signal.SIGTERM, handle_shutdown)
 
 
 def _run_transcriber_process(worker_name: str) -> None:
@@ -21,14 +36,15 @@ def _run_transcriber_process(worker_name: str) -> None:
     Args:
         worker_name: Unique name for this worker instance
     """
+    _reset_worker_process_signals()
     settings = Settings()
     configure_logging(settings.worker.log_level)
     worker = TranscriberWorker(
         settings=settings,
         name=worker_name,
         queue_name="transcribe",
-
     )
+    _install_worker_shutdown_handler(worker)
     worker.start()
 
 
@@ -38,6 +54,7 @@ def _run_cleaner_process(worker_name: str) -> None:
     Args:
         worker_name: Unique name for this worker instance
     """
+    _reset_worker_process_signals()
     settings = Settings()
     configure_logging(settings.worker.log_level)
     worker = CleanerWorker(
@@ -45,6 +62,7 @@ def _run_cleaner_process(worker_name: str) -> None:
         name=worker_name,
         queue_name="delete",
     )
+    _install_worker_shutdown_handler(worker)
     worker.start()
 
 

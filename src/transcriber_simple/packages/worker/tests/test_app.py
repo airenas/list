@@ -228,6 +228,27 @@ class TestWorkerApp:
 class TestWorkerAppProcessFunctions:
     """Tests for standalone process functions."""
 
+    def test_worker_process_signal_handlers(self):
+        """Test child processes ignore Ctrl+C and stop only their own worker on SIGTERM."""
+        from worker.app import (
+            _install_worker_shutdown_handler,
+            _reset_worker_process_signals,
+        )
+
+        worker = MagicMock()
+        worker.running = True
+        with patch('worker.app.signal.signal') as mock_signal:
+            _reset_worker_process_signals()
+            _install_worker_shutdown_handler(worker)
+
+        assert mock_signal.call_args_list[0].args == (signal.SIGINT, signal.SIG_IGN)
+        assert mock_signal.call_args_list[1].args == (signal.SIGTERM, signal.SIG_DFL)
+        assert mock_signal.call_args_list[2].args[0] == signal.SIGTERM
+
+        shutdown_handler = mock_signal.call_args_list[2].args[1]
+        shutdown_handler(signal.SIGTERM, None)
+        assert worker.running is False
+
     @patch('worker.app.configure_logging')
     @patch('worker.app.TranscriberWorker')
     def test_run_transcriber_process(
