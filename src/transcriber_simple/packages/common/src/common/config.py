@@ -36,7 +36,7 @@ class JobSettings(BaseSettings):
     """Job configuration."""
 
     timeout: int = Field(default=3600, description="Job timeout in seconds")
-    result_ttl: int = Field(default=86400, description="Result TTL in seconds (24h)")
+    result_ttl: int = Field(default=259200, gt=0, description="Job retention in seconds (72h)")
     failure_ttl: int = Field(default=259200, description="Failure TTL in seconds (72h)")
     max_retries: int = Field(default=3, description="Max retry attempts")
     retry_delay: int = Field(default=60, description="Retry delay in seconds")

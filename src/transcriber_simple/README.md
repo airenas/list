@@ -125,11 +125,17 @@ Configuration is managed through environment variables or `.env` file.
 
 **Job Configuration**
 - `JOB_TIMEOUT` (default: `3600`) - Job timeout in seconds
-- `JOB_RESULT_TTL` (default: `86400`) - Result TTL (24 hours)
+- `JOB_RESULT_TTL` (default: `259200`) - Job record TTL in seconds (72 hours from creation; updates do not extend it)
 - `JOB_FAILURE_TTL` (default: `259200`) - Failure TTL (72 hours)
 - `JOB_MAX_RETRIES` (default: `3`) - Max retry attempts
 - `JOB_RETRY_DELAY` (default: `60`) - Retry delay
 - `JOB_MAX_FILE_SIZE` (default: `524288000`) - Max file size (500MB)
+
+The cleaner checks hourly for upload directories whose modification time is at
+least three days old and removes them, including directories for active jobs.
+It also removes queue entries for expired jobs. Cleanup resumes when the worker
+is running again, so deletion can be delayed by an outage. Existing
+`JOB_RESULT_TTL` overrides must be updated separately.
 
 ## Installation
 

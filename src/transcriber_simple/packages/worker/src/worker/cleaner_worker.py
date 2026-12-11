@@ -1,5 +1,7 @@
 """Cleaner worker that processes delete jobs from queue."""
 
+import time
+
 from worker.base_worker import BaseWorker
 from worker.config import Settings
 from common.job_queue import JobManager
@@ -25,9 +27,19 @@ class CleanerWorker(BaseWorker):
         # Initialize components once in constructor
         self.job_manager = JobManager(settings.redis, settings.job)
         self.file_handler = FileHandler(settings.upload_dir, settings.job)
+        self.next_cleanup_at = 0.0
 
         # Pass the process method and settings to base worker
         super().__init__(settings, name, queue_name, self._process_job)
+
+    def _on_poll(self) -> None:
+        now = time.monotonic()
+        if now < self.next_cleanup_at:
+            return
+        self.next_cleanup_at = now + 3600
+        self.file_handler.cleanup_old_jobs(days=3)
+        removed = self.job_manager.remove_expired_queue_entries()
+        logger.info("expired_queue_entries_removed", count=removed)
 
     def _process_job(self, job_id: str) -> dict:
         """Process a delete job from the queue.

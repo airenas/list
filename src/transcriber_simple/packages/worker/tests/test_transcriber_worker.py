@@ -17,6 +17,7 @@ def make_worker(monkeypatch):
         "worker.transcriber_worker.ZipformerSSLTranscriber",
         MagicMock(),
     )
+    monkeypatch.setattr("worker.transcriber_worker.JobManager", MagicMock())
 
     def factory(**kwargs):
         return TranscriberWorker(settings=Settings(), **kwargs)

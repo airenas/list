@@ -154,6 +154,7 @@ class BaseWorker(LoggerMixin):
         
         while self.running:
             try:
+                self._on_poll()
                 # Block and wait for a job_id from the queue
                 # BLPOP returns (key, value) tuple or None after timeout
                 result = self.redis_conn.blpop(redis_key, timeout=1)
@@ -233,6 +234,9 @@ class BaseWorker(LoggerMixin):
                     exc_info=True,
                 )
                 # Continue processing
+
+    def _on_poll(self) -> None:
+        """Perform worker-specific periodic tasks before polling."""
 
     def stop(self) -> None:
         """Stop the worker gracefully."""

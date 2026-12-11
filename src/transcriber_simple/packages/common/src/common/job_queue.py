@@ -242,13 +242,26 @@ class JobManager(LoggerMixin):
             job: TranscriptionJob to update
         """
         try:
-            self.redis_conn.set(
+            updated = self.redis_conn.set(
                 f"job:{job.id}",
                 job.model_dump_json(),
-                ex=self.job_settings.result_ttl
+                xx=True,
+                keepttl=True,
             )
+            if not updated:
+                self.logger.warning("job_update_skipped_missing", job_id=job.id)
         except Exception as e:
             self.logger.error("failed_to_update_job", job_id=job.id, error=str(e))
+
+    def remove_expired_queue_entries(self) -> int:
+        """Remove queued job IDs whose Redis records have expired."""
+        removed = 0
+        for queue in ("queue:transcribe", "queue:delete"):
+            for job_id in self.redis_conn.lrange(queue, 0, -1):
+                if not self.redis_conn.exists(f"job:{job_id}"):
+                    removed += self.redis_conn.lrem(queue, 0, job_id)
+                    self.logger.info("removed_expired_queue_entry", queue=queue, job_id=job_id)
+        return removed
 
     def delete_job(self, job_id: str) -> bool:
         """Delete job from Redis.

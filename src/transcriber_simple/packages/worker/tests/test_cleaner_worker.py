@@ -7,6 +7,11 @@ from worker.cleaner_worker import CleanerWorker
 from worker.config import Settings
 
 
+@pytest.fixture(autouse=True)
+def mock_job_manager(monkeypatch):
+    monkeypatch.setattr("worker.cleaner_worker.JobManager", MagicMock())
+
+
 class TestCleanerWorker:
     """Tests for CleanerWorker initialization and configuration."""
 
@@ -95,3 +100,34 @@ class TestCleanerWorker:
         mock_redis.close.assert_called_once_with()
         process_jobs.assert_called_once_with()
         assert worker.running is False
+
+    def test_cleanup_runs_on_start_and_hourly(self):
+        worker = CleanerWorker(settings=Settings())
+        worker.file_handler = MagicMock()
+        worker.job_manager = MagicMock()
+
+        with patch("worker.cleaner_worker.time.monotonic", side_effect=[100, 3699, 3700]):
+            worker._on_poll()
+            worker._on_poll()
+            worker._on_poll()
+
+        assert worker.file_handler.cleanup_old_jobs.call_count == 2
+        worker.file_handler.cleanup_old_jobs.assert_called_with(days=3)
+        assert worker.job_manager.remove_expired_queue_entries.call_count == 2
+
+    def test_idle_queue_runs_cleanup(self):
+        worker = CleanerWorker(settings=Settings())
+        worker.file_handler = MagicMock()
+        worker.job_manager = MagicMock()
+        worker.redis_conn = MagicMock()
+        worker.running = True
+
+        def stop_after_poll(*args, **kwargs):
+            worker.running = False
+            return None
+
+        worker.redis_conn.blpop.side_effect = stop_after_poll
+        worker._process_jobs()
+
+        worker.file_handler.cleanup_old_jobs.assert_called_once_with(days=3)
+        worker.job_manager.remove_expired_queue_entries.assert_called_once_with()

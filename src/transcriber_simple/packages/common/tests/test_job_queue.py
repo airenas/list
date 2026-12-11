@@ -5,6 +5,8 @@ from unittest.mock import patch, MagicMock, Mock
 from datetime import datetime, timezone
 import json
 
+import fakeredis
+
 from common.config import JobSettings, RedisSettings
 from common.exceptions import JobNotFoundError
 from common.job_queue import JobManager
@@ -118,5 +120,35 @@ class TestJobManager:
         job = job_manager.get_job("nonexistent-id")
 
         assert job is None
+
+    def test_job_updates_preserve_expiry_and_cannot_recreate_expired_jobs(
+        self, job_manager, monkeypatch
+    ):
+        monkeypatch.delenv("JOB_RESULT_TTL", raising=False)
+        job_manager.redis_conn = fakeredis.FakeRedis(decode_responses=True)
+        job_manager.job_settings = JobSettings()
+        job_id = job_manager.enqueue_transcribe("job-id", "/uploads/audio.wav", {})
+        assert 259198 <= job_manager.redis_conn.ttl(f"job:{job_id}") <= 259200
+
+        job = job_manager.get_job(job_id)
+        job_manager.redis_conn.expire(f"job:{job_id}", 30)
+        job.progress = 50
+        job_manager.update_job(job)
+        assert 0 < job_manager.redis_conn.ttl(f"job:{job_id}") <= 30
+        assert job_manager.get_job(job_id).progress == 50
+
+        job_manager.redis_conn.delete(f"job:{job_id}")
+        job_manager.update_job(job)
+        assert job_manager.redis_conn.exists(f"job:{job_id}") == 0
+
+    def test_remove_expired_queue_entries_keeps_live_jobs(self, job_manager):
+        job_manager.redis_conn = fakeredis.FakeRedis(decode_responses=True)
+        job_manager.redis_conn.set("job:live", "data", ex=259200)
+        job_manager.redis_conn.rpush("queue:transcribe", "expired", "live", "expired")
+        job_manager.redis_conn.rpush("queue:delete", "expired", "live")
+
+        assert job_manager.remove_expired_queue_entries() == 3
+        assert job_manager.redis_conn.lrange("queue:transcribe", 0, -1) == ["live"]
+        assert job_manager.redis_conn.lrange("queue:delete", 0, -1) == ["live"]
 
 

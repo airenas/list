@@ -210,21 +210,23 @@ class FileHandler(LoggerMixin):
         """
         import time
 
-        try:
-            cutoff_time = time.time() - (days * 86400)
-            cleaned_count = 0
+        cutoff_time = time.time() - (days * 86400)
+        cleaned_count = 0
 
-            if not self.upload_dir.exists():
-                return 0
+        for job_dir in self.upload_dir.iterdir():
+            try:
+                if (
+                    not job_dir.is_symlink()
+                    and job_dir.is_dir()
+                    and job_dir.stat().st_mtime <= cutoff_time
+                ):
+                    shutil.rmtree(job_dir)
+                    self.logger.info("deleted_old_job_files", path=str(job_dir))
+                    cleaned_count += 1
+            except FileNotFoundError:
+                continue
+            except OSError as e:
+                self.logger.error("failed_to_cleanup_job_files", path=str(job_dir), error=str(e))
 
-            for job_dir in self.upload_dir.iterdir():
-                if job_dir.is_dir():
-                    if os.path.getmtime(job_dir) < cutoff_time:
-                        shutil.rmtree(job_dir)
-                        cleaned_count += 1
-
-            self.logger.info("cleaned_old_jobs", count=cleaned_count, days=days)
-            return cleaned_count
-        except Exception as e:
-            self.logger.error("failed_to_cleanup_old_jobs", error=str(e))
-            return 0
+        self.logger.info("cleaned_old_jobs", count=cleaned_count, days=days)
+        return cleaned_count
