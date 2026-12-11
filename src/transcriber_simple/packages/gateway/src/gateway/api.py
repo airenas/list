@@ -169,6 +169,9 @@ class APIServer(LoggerMixin):
                 raise HTTPException(status_code=400, detail=e.message)
             except TranscriberException as e:
                 raise HTTPException(status_code=400, detail=e.message)
+            except HTTPException as e:
+                self.logger.error("upload_failed", error=str(e))
+                raise e
             except Exception as e:
                 self.logger.error("upload_failed", error=str(e))
                 raise HTTPException(status_code=500, detail="Upload failed")
@@ -202,6 +205,9 @@ class APIServer(LoggerMixin):
                 return to_status_response(job)
             except JobNotFoundError as e:
                 raise HTTPException(status_code=404, detail=e.message)
+            except HTTPException as e:
+                self.logger.error("get_status_failed", job_id=job_id, error=str(e))
+                raise e
             except RedisConnectionError as e:
                 raise HTTPException(status_code=503, detail=e.message)
             except Exception as e:
@@ -388,6 +394,8 @@ class APIServer(LoggerMixin):
                     value = job.result
                 elif name == Results.RESULT_FINAL_TXT.value and job.result:
                     value = job.result
+                elif name == Results.LATTICE_RESULT.value and job.lattice_result:
+                    value = job.lattice_result
                 if value is None:
                     raise HTTPException(
                         status_code=404,
@@ -446,6 +454,9 @@ class APIServer(LoggerMixin):
                 raise HTTPException(status_code=404, detail=e.message)
             except RedisConnectionError as e:
                 raise HTTPException(status_code=503, detail=e.message)
+            except HTTPException as e:
+                self.logger.error("clean_job_failed", job_id=job_id, error=str(e))
+                raise e
             except Exception as e:
                 self.logger.error("clean_job_failed", job_id=job_id, error=str(e))
                 raise HTTPException(status_code=500, detail="Cleanup failed")

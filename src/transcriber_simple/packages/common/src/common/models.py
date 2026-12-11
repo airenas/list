@@ -8,9 +8,10 @@ from pydantic import BaseModel, Field, field_validator
 
 
 class Results(str, Enum):
-    """Resuts enumeration."""
+    """Results enumeration."""
     RESULT_TXT = "result.txt"
     RESULT_FINAL_TXT = "resultFinal.txt"
+    LATTICE_RESULT = "lat.restored.txt"
 
 
 class JobStatus(str, Enum):
@@ -38,6 +39,7 @@ class TranscriptionJob(BaseModel):
     status_at: Optional[datetime] = Field(None, description="Job status timestamp")
     progress: Optional[int] = Field(None, description="Progress percentage")
     result: Optional[str] = Field(None, description="Transcription result")
+    lattice_result: Optional[str] = Field(None, description="Transcription lattice result")
     available_results: Optional[list[str]] = Field(None, description="Available results files")
     error: Optional[str] = Field(None, description="Error message if job failed")
     error_code: Optional[ErrorCode] = Field(None, description="Error code if job failed")

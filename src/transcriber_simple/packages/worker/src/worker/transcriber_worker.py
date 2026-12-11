@@ -1,16 +1,27 @@
 """Transcriber worker that processes transcription jobs from queue."""
+import soundfile as sf
 from zipformer_lt.asr import Transcription
 
+from common.exceptions import JobProcessingError
+from common.file_handler import FileHandler
+from common.job_queue import JobManager
+from common.logging_config import get_logger
+from common.models import JobStatus, Results, ErrorCode
 from worker.base_worker import BaseWorker
 from worker.config import Settings
-from common.job_queue import JobManager
-from common.file_handler import FileHandler
-from common.models import JobStatus, Results, ErrorCode
-from common.exceptions import JobProcessingError
-from common.logging_config import get_logger
 from worker.transcriber import ZipformerSSLTranscriber
 
 logger = get_logger(__name__)
+
+
+def get_duration(file_path):
+    """Get duration of audio file in seconds."""
+    try:
+        with sf.SoundFile(file_path) as f:
+            return len(f) / f.samplerate
+    except Exception as e:
+        logger.error("error_getting_duration", file_path=file_path, error=str(e))
+        return None
 
 
 class TranscriberWorker(BaseWorker):
@@ -60,10 +71,13 @@ class TranscriberWorker(BaseWorker):
 
             # Update status to WORKING
             job.status = JobStatus.TR_TRANSCRIPTION
-            job.progress = 20
+            job.progress = 50
+            job.error = None
+            job.error_code = None
+            job.available_results = []
             self.job_manager.update_job(job)
             self.job_manager.publish_job_update(job_id, job)
-            logger.info("job_status_updated", job_id=job_id, status="WORKING")
+            logger.info("job_status_updated", job_id=job_id, status=job.status.value)
 
             # Get audio file path
             file_path = job.file_path
@@ -74,10 +88,18 @@ class TranscriberWorker(BaseWorker):
             result: Transcription = self.transcriber.transcribe(file_path)
             logger.info("transcription_completed", job_id=job_id)
 
+            job.status = JobStatus.TR_RESULT_MAKE
+            job.progress = 90
+            self.job_manager.update_job(job)
+            self.job_manager.publish_job_update(job_id, job)
+            logger.info("job_status_updated", job_id=job_id, status=job.status.value)
+
             # Update progress and result
             job.status = JobStatus.COMPLETED
-            job.available_results = [Results.RESULT_FINAL_TXT]
             job.result = result.get("text")
+            duration = get_duration(file_path)
+            job.lattice_result = make_lattice(result, duration)
+            job.available_results = [Results.RESULT_FINAL_TXT.value, Results.LATTICE_RESULT.value]
             job.progress = 100
             job.error = None
             job.error_code = None
@@ -136,3 +158,44 @@ class TranscriberWorker(BaseWorker):
                     error=str(update_error),
                 )
             raise JobProcessingError(job_id, str(e))
+
+
+def make_lattice(data: Transcription, duration: float | None) -> str:
+    """
+    Convert transcription data to lattice format.
+    Args:
+        data: Transcription data containing tokens and timestamps
+        duration: Duration of the audio file in seconds
+
+    Returns:
+        Lattice formatted string
+
+# 1 S0000
+1 0 0.6 piktžolės
+1 0.6 0.76 ir
+1 0.76 1.4 nesėtos
+1 1.4 1.8 auga
+    """
+
+    def fmt(x: float) -> str:
+        return f"{round(x, 2):g}"
+
+    tokens, stamps = data.get("tokens"), data.get("timestamps")
+    speaker = "S0000"
+    lines = [f"# 1 {speaker}"]
+    if tokens is None or stamps is None:
+        return "\n".join(lines) + "\n"
+
+    words = []  # [text, start]
+    for tok, ts in zip(tokens, stamps):
+        if tok.startswith(" ") or not words:
+            words.append([tok.strip(), ts])
+        else:
+            words[-1][0] += tok
+
+    last_end = duration if duration is not None else stamps[-1] + 0.5
+    lines = [f"# 1 {speaker}"]
+    for i, (w, start) in enumerate(words):
+        end = words[i + 1][1] if i + 1 < len(words) else last_end
+        lines.append(f"1 {fmt(start)} {fmt(end)} {w}")
+    return "\n".join(lines) + "\n"
