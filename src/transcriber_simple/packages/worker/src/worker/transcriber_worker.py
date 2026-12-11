@@ -1,4 +1,7 @@
 """Transcriber worker that processes transcription jobs from queue."""
+from pathlib import Path
+
+import av
 import soundfile as sf
 from zipformer_lt.asr import Transcription
 
@@ -22,6 +25,34 @@ def get_duration(file_path):
     except Exception as e:
         logger.error("error_getting_duration", file_path=file_path, error=str(e))
         return None
+
+
+def convert(src: str, dst: str, sr: int = 16000, codec: str = "pcm_s16le",
+            layout: str = "mono", bit_rate: int | None = None) -> None:
+    with av.open(src) as inp, av.open(dst, "w") as out:  # output format comes from the extension
+        out_stream = out.add_stream(codec, rate=sr, layout=layout)
+        if bit_rate:
+            out_stream.bit_rate = bit_rate
+
+        # the resampler converts to exactly what the encoder wants
+        resampler = av.AudioResampler(
+            format=out_stream.format.name,
+            layout=layout,
+            rate=sr,
+            frame_size=out_stream.frame_size or 0,  # lossy codecs need fixed frame sizes
+        )
+
+        def encode(frames):
+            for f in frames:
+                for packet_ in out_stream.encode(f):
+                    out.mux(packet_)
+
+        for frame in inp.decode(audio=0):
+            frame.pts = None  # let the resampler/encoder assign timestamps
+            encode(resampler.resample(frame))
+        encode(resampler.resample(None))  # flush the resampler
+        for packet_ in out_stream.encode(None):  # flush the encoder
+            out.mux(packet_)
 
 
 class TranscriberWorker(BaseWorker):
@@ -71,7 +102,7 @@ class TranscriberWorker(BaseWorker):
 
             # Update status to WORKING
             job.status = JobStatus.TR_TRANSCRIPTION
-            job.progress = 50
+            job.progress = 40
             job.error = None
             job.error_code = None
             job.available_results = []
@@ -81,6 +112,17 @@ class TranscriberWorker(BaseWorker):
 
             # Get audio file path
             file_path = job.file_path
+            ext = Path(file_path).suffix.lower()
+            if ext not in [".wav", ".mp3"]:
+                wanted = file_path + ".wav"
+                logger.info("converting_audio_file", job_id=job_id, from_ext=ext, to_ext=".wav")
+                convert(file_path, wanted)
+                file_path = wanted
+
+            job.progress = 50
+            self.job_manager.update_job(job)
+            self.job_manager.publish_job_update(job_id, job)
+
             logger.info("loading_audio_file", job_id=job_id, file_path=file_path)
 
             # Perform transcription
