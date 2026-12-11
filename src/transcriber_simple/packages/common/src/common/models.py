@@ -17,10 +17,10 @@ class JobStatus(str, Enum):
     """Job status enumeration."""
     NOT_FOUND = "NOT_FOUND"
     UPLOADED = "UPLOADED"
-    WORKING = "Working"
+    TR_TRANSCRIPTION = "Transcription"
+    TR_RESULT_MAKE = "ResultMake"
     COMPLETED = "COMPLETED"
     SERVICE_ERROR = "SERVICE_ERROR"
-    DELETING = "DELETING"
 
 
 class ErrorCode(str, Enum):

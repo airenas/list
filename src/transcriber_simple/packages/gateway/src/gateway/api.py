@@ -403,6 +403,9 @@ class APIServer(LoggerMixin):
                 )
             except JobNotFoundError as e:
                 raise HTTPException(status_code=404, detail=e.message)
+            except HTTPException as e:
+                self.logger.error("get_result_file_failed", job_id=job_id, name=name, error=str(e))
+                raise e
             except Exception as e:
                 self.logger.error("get_result_file_failed", job_id=job_id, name=name, error=str(e))
                 raise HTTPException(status_code=500, detail="Failed to get result file")

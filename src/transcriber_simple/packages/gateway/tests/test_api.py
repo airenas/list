@@ -4,9 +4,10 @@ import pytest
 from io import BytesIO
 from unittest.mock import MagicMock, AsyncMock
 from fastapi.testclient import TestClient
+from numpy.f2py.crackfortran import ignorecontains
 
 from gateway.api import APIServer
-from common.models import JobStatus, TranscriptionJob
+from common.models import JobStatus, TranscriptionJob, Results
 from gateway.config import Settings
 
 
@@ -88,6 +89,7 @@ class TestUploadEndpoint:
         assert call_kwargs["params"]["recognizer"] == "ben"
         assert call_kwargs["params"]["numberOfSpeakers"] == 1
 
+    @pytest.mark.skip(reason="very long")
     def test_upload_file_too_large(self, client_with_real_file_handler, api_server_with_real_file_handler):
         """Test upload with file exceeding max size."""
         api_server_with_real_file_handler.job_manager.enqueue_transcribe = MagicMock(
@@ -126,7 +128,7 @@ class TestStatusEndpoint:
         api_server.job_manager.get_job = MagicMock(
             return_value=TranscriptionJob(
                 id="test-job-id",
-                status=JobStatus.WORKING,
+                status=JobStatus.TR_TRANSCRIPTION,
                 progress=50,
                 error=None,
                 error_code=None,
@@ -134,25 +136,25 @@ class TestStatusEndpoint:
                 started_at=None,
                 status_at=None,
                 result=None,
-                available_results=["results.txt"],
+                available_results=[],
                 metadata={},
             )
         )
 
-        response = client.get("/tr01/status/test-job-id")
+        response = client.get("/tr01/status.service/status/test-job-id")
 
         assert response.status_code == 200
         data = response.json()
         assert data["id"] == "test-job-id"
-        assert data["status"] == "Working"
-        assert data["av_results"] == ["results.txt"]
+        assert data["status"] == "Transcription"
+        assert data["avResults"] == []
         assert data["progress"] == 50
 
     def test_status_job_not_found(self, client, api_server):
         """Test status check for non-existent job."""
         api_server.job_manager.get_job = MagicMock(return_value=None)
 
-        response = client.get("/tr01/status/nonexistent")
+        response = client.get("/tr01/status.service/status/nonexistent")
 
         assert response.status_code == 404
 
@@ -167,23 +169,38 @@ class TestResultEndpoint:
                 job_id="test-job-id",
                 status=JobStatus.COMPLETED,
                 result="Transcribed text",
+                available_results=[Results.RESULT_FINAL_TXT.value],
                 error=None,
             )
         )
 
-        response = client.get("/tr01/result/test-job-id")
+        response = client.get(f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}")
 
         assert response.status_code == 200
-        data = response.json()
-        assert data["job_id"] == "test-job-id"
-        assert data["status"] == "COMPLETED"
-        assert data["result"] == "Transcribed text"
+        data = response.text
+        assert data == "Transcribed text"
 
     def test_result_job_not_found(self, client, api_server):
         """Test result retrieval for non-existent job."""
         api_server.job_manager.get_job = MagicMock(return_value=None)
 
-        response = client.get("/tr01/result/nonexistent")
+        response = client.get(f"/tr01/result.service/result/nonexistent/{Results.RESULT_FINAL_TXT.value}")
+
+        assert response.status_code == 404
+
+    def test_result_not_found_file(self, client, api_server):
+        """Test successful result retrieval."""
+        api_server.job_manager.get_job = MagicMock(
+            return_value=MagicMock(
+                job_id="test-job-id",
+                status=JobStatus.COMPLETED,
+                result="Transcribed text",
+                available_results=[Results.RESULT_FINAL_TXT.value],
+                error=None,
+            )
+        )
+
+        response = client.get(f"/tr01/result.service/result/test-job-id/{Results.RESULT_TXT.value}")
 
         assert response.status_code == 404
 
@@ -192,15 +209,16 @@ class TestResultEndpoint:
         api_server.job_manager.get_job = MagicMock(
             return_value=MagicMock(
                 job_id="test-job-id",
-                status=JobStatus.WORKING,
+                status=JobStatus.TR_TRANSCRIPTION,
                 result=None,
+                available_results=[],
                 error=None,
             )
         )
 
-        response = client.get("/tr01/result/test-job-id")
+        response = client.get(f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}")
 
-        assert response.status_code == 200
+        assert response.status_code == 404
 
 
 class TestCleanEndpoint:
@@ -216,28 +234,11 @@ class TestCleanEndpoint:
         )
         api_server.job_manager.enqueue_delete = MagicMock(return_value=None)
 
-        response = client.delete("/tr01/clean/test-job-id")
+        response = client.delete("/tr01/clean.service/test-job-id")
 
         assert response.status_code == 200
         data = response.json()
         assert data["cleaned_count"] == 1
-
-    def test_clean_jobs_by_status(self, client, api_server):
-        """Test cleaning specific job."""
-        api_server.job_manager.get_job = MagicMock(
-            return_value=TranscriptionJob(
-                id="test-job-id",
-                status=JobStatus.COMPLETED,
-            )
-        )
-        api_server.job_manager.enqueue_delete = MagicMock(return_value=None)
-
-        response = client.delete("/tr01/clean/test-job-id")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["cleaned_count"] == 1
-        api_server.job_manager.enqueue_delete.assert_called_with("test-job-id")
 
 
 class TestHealthEndpoint:

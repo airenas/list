@@ -101,3 +101,6 @@ src/tools/Makefile.options
 **/.idea/**
 src/decode/diarization-pyannote/test/**
 deploy/d01/Makefile.options
+build/transcriber_simple/worker/Makefile.options
+**/__pycache__
+src/transcriber_simple/zipformer

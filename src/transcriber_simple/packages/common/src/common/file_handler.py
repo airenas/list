@@ -198,19 +198,6 @@ class FileHandler(LoggerMixin):
                     return file
         return job_dir / "audio.wav"
 
-    def get_result_file_path(self, job_id: str, name: str) -> Path:
-        """Get path to result file.
-
-        Args:
-            job_id: Job ID
-            name: Result file name
-
-        Returns:
-            Path to result file
-        """
-        job_dir = self.upload_dir / job_id
-        result_file = job_dir / name
-        return result_file
 
     def cleanup_old_jobs(self, days: int = 7) -> int:
         """Clean up old job files.

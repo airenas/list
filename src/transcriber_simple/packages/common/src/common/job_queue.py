@@ -146,11 +146,6 @@ class JobManager(LoggerMixin):
             if not job:
                 raise JobNotFoundError(job_id)
             
-            # Update status to DELETING
-            job.status = JobStatus.DELETING
-            job.status_at = datetime.now(timezone.utc)
-            self.update_job(job)
-            
             # Push job_id to delete queue (FIFO list)
             self.redis_conn.rpush("queue:delete", job_id)
             
