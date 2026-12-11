@@ -3,11 +3,10 @@
 import os
 import shutil
 from pathlib import Path
-from typing import AsyncGenerator
 
+from common.config import JobSettings
 from common.exceptions import InvalidFileError, FileTooLargeError, UnsupportedFormatError
 from common.logging_config import LoggerMixin
-from common.config import JobSettings
 
 
 class FileHandler(LoggerMixin):
@@ -20,6 +19,10 @@ class FileHandler(LoggerMixin):
             upload_dir: Upload directory path
             job_settings: Job configuration with size limits
         """
+        self.logger.info(
+            "cfg",
+            upload_dir=upload_dir,
+        )
         self.upload_dir = Path(upload_dir)
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         self.job_settings = job_settings
@@ -238,4 +241,3 @@ class FileHandler(LoggerMixin):
         except Exception as e:
             self.logger.error("failed_to_cleanup_old_jobs", error=str(e))
             return 0
-

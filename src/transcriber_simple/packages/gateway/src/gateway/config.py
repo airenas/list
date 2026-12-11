@@ -14,6 +14,7 @@ class ServerSettings(BaseSettings):
     path_prefix: str = Field(default="/tr01", description="API path prefix")
     reload: bool = Field(default=False, description="Enable auto-reload")
     workers: int = Field(default=4, description="Number of worker processes")
+    upload_dir: str = Field(default="./uploads", description="Upload directory")
     log_level: str = Field(default="info", description="Logging level")
 
     @field_validator("log_level")
@@ -30,9 +31,6 @@ class ServerSettings(BaseSettings):
 
 class Settings(BaseSettings):
     """Application settings."""
-    debug: bool = Field(default=False, description="Debug mode")
-    upload_dir: str = Field(default="./uploads", description="Upload directory")
-
     server: ServerSettings = Field(default_factory=ServerSettings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
     job: JobSettings = Field(default_factory=JobSettings)

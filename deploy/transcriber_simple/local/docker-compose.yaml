@@ -2,9 +2,30 @@ services:
   valkey:
     image: valkey/valkey:9.2-alpine3.25
     container_name: transcriber-valkey
-    command: ["valkey-server", "--appendonly", "yes"]
+    command:
+      [
+        "valkey-server",
+        "--appendonly",
+        "yes",
+        "--appendfsync",
+        "everysec",
+        "--aof-use-rdb-preamble",
+        "yes",
+        "--save",
+        "900 1",
+        "--save",
+        "300 100",
+        "--save",
+        "60 10000",
+        "--dir",
+        "/data",
+        "--auto-aof-rewrite-percentage",
+        "100",
+        "--auto-aof-rewrite-min-size",
+        "64mb",
+      ]
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - valkey-data:/data
     healthcheck:
@@ -12,8 +33,23 @@ services:
       interval: 10s
       timeout: 3s
       retries: 5
+    stop_grace_period: 10s
+    restart: unless-stopped
+
+  gateway:
+    image: airenas/ts-gateway:dev
+    container_name: transcriber-gateway
+    environment:
+      SERVER_UPLOAD_DIR: /data
+      REDIS_HOST: transcriber-valkey
+    ports:
+      - "8030:8000"
+    volumes:
+      - transcriber-data:/data
     restart: unless-stopped
 
 volumes:
   valkey-data:
+    driver: local
+  transcriber-data:
     driver: local

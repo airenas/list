@@ -72,7 +72,7 @@ class APIServer(LoggerMixin):
             version="0.1.0",
         )
         self.job_manager: JobManager | None = None
-        self.file_handler = FileHandler(upload_dir=settings.upload_dir, job_settings=settings.job)
+        self.file_handler = FileHandler(upload_dir=settings.server.upload_dir, job_settings=settings.job)
         self._setup_routes()
         self._setup_exception_handlers()
 
