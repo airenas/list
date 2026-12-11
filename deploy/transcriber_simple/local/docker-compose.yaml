@@ -48,8 +48,37 @@ services:
       - transcriber-data:/data
     restart: unless-stopped
 
+  worker:
+    image: airenas/ts-worker:dev
+    container_name: transcriber-worker
+    environment:
+      WORKER_MODEL_PATH: /model
+      WORKER_WORKERS: 1
+      WORKER_LOG_LEVEL: info
+      WORKER_UPLOAD_DIR: /data
+      REDIS_HOST: transcriber-valkey
+    volumes:
+      - transcriber-data:/data
+      - model:/model
+    restart: unless-stopped
+
+  model-sync:
+    image: airenas/mr-sync:dev
+    environment:
+      MR_BUCKET: ${MR_BUCKET}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_REGION: ${AWS_REGION}
+      AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL}
+    command: ["fetch", "${MODEL}", "/model"]
+    volumes:
+      - model:/model
+    restart: on-failure
+
 volumes:
   valkey-data:
     driver: local
   transcriber-data:
+    driver: local
+  model:
     driver: local

@@ -41,15 +41,15 @@ FROM gcr.io/distroless/base-debian13 AS runner
 COPY --from=builder /lib/x86_64-linux-gnu/libgcc_s.so.1 /lib/x86_64-linux-gnu/libgcc_s.so.1
 
 ARG BUILD_VERSION=dev
-ENV BUILD_VERSION=${BUILD_VERSION} \
-    PYTHONPATH=/app
+ENV BUILD_VERSION=${BUILD_VERSION} 
+
 EXPOSE 8000
 ENV SERVER_PORT=8000 \
     SERVER_PATH_PREFIX=/tr01 \
     SERVER_RELOAD=false \
     SERVER_WORKERS=2 \
     SERVER_LOG_LEVEL=info \
-    SERVER_UPLOAD_DIR=./uploads
+    SERVER_UPLOAD_DIR=/data
 
 # Redis Configuration
 ENV REDIS_HOST=redis \
@@ -67,8 +67,6 @@ ENV JOB_TIMEOUT=3600 \
     JOB_RETRY_DELAY=60 \
     JOB_MAX_FILE_SIZE=100000000
 
-
-WORKDIR /app
 
 # Copy uv-managed Python + venv if not copying /root/.local/share/uv
 COPY --from=builder /opt/python /opt/python
