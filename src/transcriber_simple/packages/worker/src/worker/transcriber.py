@@ -111,7 +111,7 @@ class ZipformerSSLTranscriber(TranscriberBase):
         """Return the transcript with file-relative token emission times."""
         self.logger.info("detecting_speech_regions", audio_length=len(audio))
         speech = self.vad.get_speech_timestamps(
-            torch.from_numpy(audio),
+            audio,
             sampling_rate=SAMPLE_RATE,
             return_seconds=False,
         )
