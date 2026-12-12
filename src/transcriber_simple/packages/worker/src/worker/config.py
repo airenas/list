@@ -13,6 +13,7 @@ class WorkerSettings(BaseSettings):
     log_level: str = Field(default="info", description="Logging level")
     workers: int = Field(default=2, description="Number of worker processes")
     upload_dir: str = Field(default="./uploads", description="Upload directory")
+    torch_threads: int = Field(default=6, description="Number of threads for Torch")
 
     @field_validator("log_level")
     @classmethod

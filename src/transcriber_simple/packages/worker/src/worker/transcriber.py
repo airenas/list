@@ -4,7 +4,9 @@ import sys
 from abc import ABC, abstractmethod
 
 import torch
-from silero_vad import get_speech_timestamps, load_silero_vad
+
+### DO NOT IMPORT SILERO. It sets torch.get_num_threads() to 1!!!!!!!!!!!!!!!
+# from silero_vad import get_speech_timestamps, load_silero_vad
 from zipformer_lt import ZipformerLT, load_audio
 from zipformer_lt.asr import _make_transcription, Transcription
 
@@ -15,6 +17,32 @@ SAMPLE_RATE = 16000
 MAX_SECONDS = 30
 OVERLAP_SECONDS = 2
 CHUNKS_PER_BATCH = 8
+
+
+class VADWrapper(LoggerMixin):
+    """Wrapper for Silero VAD to ensure correct thread usage."""
+
+    def __init__(self):
+        """Initialize VAD wrapper."""
+        tc = torch.get_num_threads()
+        self.logger.info("Initializing VADWrapper", num_threads=tc)
+        try:
+            from silero_vad import load_silero_vad, get_speech_timestamps
+
+            self._vad = load_silero_vad(onnx=True)
+            self._get_speech_timestamps = get_speech_timestamps
+            self.logger.info("after_vad", num_threads=torch.get_num_threads())
+        finally:
+            torch.set_num_threads(tc)
+            self.logger.info("after_restore", num_threads=torch.get_num_threads())
+
+    def get_speech_timestamps(self, audio, sampling_rate, return_seconds=False):
+        return self._get_speech_timestamps(
+            torch.from_numpy(audio),
+            self._vad,
+            sampling_rate=sampling_rate,
+            return_seconds=return_seconds,
+        )
 
 
 class TranscriberBase(ABC, LoggerMixin):
@@ -42,9 +70,10 @@ class ZipformerSSLTranscriber(TranscriberBase):
     def __init__(self, model_path: str):
         """Initialize transcriber."""
         self.logger.info("zipformer", model_path=model_path)
+        self.logger.info("torch", num_threads=torch.get_num_threads())
         self.asr = ZipformerLT.load(model_path)
         self.logger.info("zipformer loaded")
-        self.vad = load_silero_vad()
+        self.vad = VADWrapper()
         self.logger.info("silero vad loaded")
         self.logger.info("ZipformerSSLTranscriber initialized")
 
@@ -81,12 +110,12 @@ class ZipformerSSLTranscriber(TranscriberBase):
     def _transcribe_long(self, audio):
         """Return the transcript with file-relative token emission times."""
         self.logger.info("detecting_speech_regions", audio_length=len(audio))
-        speech = get_speech_timestamps(
+        speech = self.vad.get_speech_timestamps(
             torch.from_numpy(audio),
-            self.vad,
             sampling_rate=SAMPLE_RATE,
             return_seconds=False,
         )
+        self.logger.info("torch", num_threads=torch.get_num_threads())
         self.logger.info("detected_speech_regions", num_regions=len(speech))
         chunks = _make_chunks(speech, len(audio))
         self.logger.info("created_chunks", num_chunks=len(chunks))

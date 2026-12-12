@@ -7,6 +7,8 @@ import sys
 import uuid
 from typing import Optional
 
+import torch
+
 from common.logging_config import LoggerMixin, configure_logging, get_logger
 from worker.base_worker import BaseWorker
 from worker.cleaner_worker import CleanerWorker
@@ -188,6 +190,10 @@ def main() -> None:
     settings = Settings()
     configure_logging(settings.worker.log_level)
     logger.info("worker_application_starting")
+
+    logger.info("torch_threads_starting", num_threads=torch.get_num_threads())
+    torch.set_num_threads(settings.worker.torch_threads)
+    logger.info("torch_threads_set", num_threads=torch.get_num_threads())
 
     app = WorkerApp(settings)
     app.start()

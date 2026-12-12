@@ -20,6 +20,7 @@ dependencies = [
     "torchaudio>=2.4,<2.7",
     "silero-vad==6.3",
     "av>=19.0.2",
+    "onnxruntime>=1.23.2",
 ]
 
 [project.optional-dependencies]
