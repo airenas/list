@@ -3,7 +3,7 @@
 from pydantic import Field, field_validator, ConfigDict
 from pydantic_settings import BaseSettings
 
-from common.config import RedisSettings, JobSettings
+from common.config import JobSettings, NatsSettings
 
 
 class WorkerSettings(BaseSettings):
@@ -12,8 +12,9 @@ class WorkerSettings(BaseSettings):
     model_path: str = Field(default="./zipformer", description="Model path")
     log_level: str = Field(default="info", description="Logging level")
     workers: int = Field(default=2, description="Number of worker processes")
-    upload_dir: str = Field(default="./uploads", description="Upload directory")
     torch_threads: int = Field(default=6, description="Number of threads for Torch")
+    max_redeliver: int = Field(default=3, description="Max redelivery attempts for NATS")
+    retry_delay: int = Field(default=15, description="Retry delay in seconds for NATS")
 
     @field_validator("log_level")
     @classmethod
@@ -29,5 +30,5 @@ class WorkerSettings(BaseSettings):
 
 class Settings(BaseSettings):
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
-    redis: RedisSettings = Field(default_factory=RedisSettings)
     job: JobSettings = Field(default_factory=JobSettings)
+    nats: NatsSettings = Field(default_factory=NatsSettings)

@@ -168,7 +168,7 @@ class APIServer(LoggerMixin):
                 # Enqueue transcribe job with the same job_id
                 await self.nats.start_job(
                     job_id=job_id,
-                    file_path=str(filename),
+                    file_name=str(filename),
                     params=params,
                 )
 

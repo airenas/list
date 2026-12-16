@@ -1,6 +1,5 @@
 """Worker package for transcriber service."""
 
-from worker.cleaner_worker import CleanerWorker
 from worker.transcriber import TranscriberBase
 from worker.transcriber_worker import TranscriberWorker
 
@@ -14,8 +13,6 @@ def __getattr__(name: str):
 
 
 __all__ = [
-    "CleanerWorker",
     "TranscriberBase",
     "TranscriberWorker",
-    "WorkerApp",
 ]

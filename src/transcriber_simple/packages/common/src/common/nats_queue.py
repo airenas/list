@@ -1,9 +1,13 @@
 """File handling and validation utilities."""
 import asyncio
+import tempfile
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
-from nats.js.api import ObjectStoreConfig, ObjectMeta, KeyValueConfig, StreamConfig, RetentionPolicy, StorageType
+from nats.js.api import ObjectStoreConfig, ObjectMeta, KeyValueConfig, StreamConfig, RetentionPolicy, StorageType, \
+    ConsumerConfig
 from nats.js.errors import BucketNotFoundError, ObjectNotFoundError
 from nats.js.kv import KeyValue
 from nats.js.object_store import ObjectStore
@@ -11,9 +15,12 @@ from nats.js.object_store import ObjectStore
 from common.config import NatsSettings
 from common.exceptions import JobNotFoundError
 from common.logging_config import LoggerMixin
-from common.models import TranscriptionJob, JobStatus, JobQueue
+from common.models import TranscriptionJob, JobStatus, JobQueue, ErrorCode
 
 NATS_CONNECT_TIMEOUT = 5
+JOBS_NAME = "JOBS"
+ACK_WAIT = 30  # seconds to wait for ack before redelivery
+MAX_DELIVER = 3  # max redelivery attempts before moving to DLQ
 
 
 class NatsQueue(LoggerMixin):
@@ -29,7 +36,7 @@ class NatsQueue(LoggerMixin):
         self.nats = None
         self.js = None
         self.audio_store: ObjectStore | None = None
-        self.result_store: ObjectStore | None = None
+        self.results_store: ObjectStore | None = None
         self.jobs_kv: KeyValue | None = None
 
     async def startup(self) -> 'NatsQueue':
@@ -55,18 +62,19 @@ class NatsQueue(LoggerMixin):
             self.js = self.nats.jetstream()
             self.logger.info("nats_connected", url=self.settings.url)
             self.audio_store = await self._init_store(bucket=self.settings.audio_bucket, ttl=self.settings.ttl)
-            self.result_store = await self._init_store(bucket=self.settings.results_bucket, ttl=self.settings.ttl)
+            self.results_store = await self._init_store(bucket=self.settings.results_bucket, ttl=self.settings.ttl)
             self.jobs_kv = await self._init_kv(bucket=self.settings.jobs_bucket, ttl=self.settings.ttl)
             await self.js.add_stream(
                 StreamConfig(
-                    name="JOBS",
-                    subjects=[JobQueue.START.value, JobQueue.CLEAN.value],
+                    name=JOBS_NAME,
+                    subjects=[JobQueue.START.value],
                     retention=RetentionPolicy.WORK_QUEUE,
                     storage=StorageType.FILE,
                     max_age=24 * 3600,
                 )
             )
             self.logger.info("init", bucket=self.settings.audio_bucket)
+            self.logger.info("init", bucket=self.settings.results_bucket)
             started = True
             return self
         finally:
@@ -137,15 +145,40 @@ class NatsQueue(LoggerMixin):
         )
         return job_id
 
+    async def save_result_file(self, txt: str, job_id: str, filename: str) -> str:
+        """Validate and save uploaded file.
+
+        Args:
+            txt: Result text to save
+            job_id: Job ID for organizing files
+            filename: Name of the file
+
+        Returns:
+            Saved file path
+        """
+        info = await self.results_store.put(
+            job_id,
+            data = txt.encode(),
+            meta=ObjectMeta(name=job_id, description=filename),
+        )
+        self.logger.info(
+            "file_saved_to_nats",
+            job_id=job_id,
+            filename=filename,
+            size=info.size,
+            bucket=self.settings.results_bucket,
+        )
+        return job_id
+
     async def start_job(
-            self, job_id: str, file_path: str, params: dict
+            self, job_id: str, file_name: str, params: dict
     ) -> str:
 
         """Enqueue a transcribe job by pushing job_id to queue.
 
         Args:
             job_id: Job ID
-            file_path: Path to audio file (on disk)
+            file_name: Name of the audio file
             params: Job parameters (recognizer, numberOfSpeakers, etc)
 
         Returns:
@@ -159,7 +192,7 @@ class NatsQueue(LoggerMixin):
             job_data = TranscriptionJob(
                 id=job_id,
                 status=JobStatus.UPLOADED,
-                file_path=file_path,
+                file=file_name,
                 params=params,
                 started_at=datetime.now(timezone.utc),
                 status_at=datetime.now(timezone.utc),
@@ -184,6 +217,14 @@ class NatsQueue(LoggerMixin):
             )
             raise
 
+    async def pull_subscribe(self, queue: JobQueue, durable: str):
+        return await self.js.pull_subscribe(
+            queue.value,  # subject
+            durable=durable,
+            stream=JOBS_NAME,
+            config=ConsumerConfig(ack_wait=ACK_WAIT, max_deliver=MAX_DELIVER),
+        )
+
     async def get_job(self, job_id: str) -> Optional[TranscriptionJob]:
         """Get job by ID from Redis.
 
@@ -205,7 +246,7 @@ class NatsQueue(LoggerMixin):
 
     async def get_file(self, job_id, name) -> Optional[bytes]:
         try:
-            res = await self.result_store.get(f"{job_id}/{name}")
+            res = await self.results_store.get(f"{job_id}/{name}")
         except ObjectNotFoundError:
             return None  # missing or expired by TTL
         except Exception as e:
@@ -240,10 +281,68 @@ class NatsQueue(LoggerMixin):
                 raise JobNotFoundError(job_id)
             if job.available_results:
                 for name in job.available_results:
-                    await self.result_store.delete(f"{job_id}/{name}")
+                    await self.results_store.delete(f"{job_id}/{name}")
             await self.audio_store.delete(job_id)
             await self.jobs_kv.delete(job_id)
             self.logger.info("deleted_job_from_nats", job_id=job_id)
         except Exception as e:
             self.logger.error("failed_to_delete_job_from_nats", job_id=job_id, error=str(e))
             raise e
+
+    async def update_job(self, job: TranscriptionJob):
+        """Update job in NATS KV.
+
+        Args:
+            job: TranscriptionJob to update
+        """
+        try:
+            await self.jobs_kv.put(job.id, job.model_dump_json().encode())
+            self.logger.info("updated_job_in_nats", job_id=job.id)
+        except Exception as e:
+            self.logger.error("failed_to_update_job_in_nats", job_id=job.id, error=str(e))
+            raise e
+
+    async def set_job_error(self, job_id: str, error_str: str):
+        """Set job status to SERVICE_ERROR in NATS.
+
+        Args:
+            job_id: Job ID
+            error_str: Error message or exception
+        """
+        try:
+            job = await self.get_job(job_id)
+            if not job:
+                raise JobNotFoundError(job_id)
+            job.error = str(error_str)
+            job.error_code = ErrorCode.SERVICE_ERROR
+            job.status_at = datetime.now(timezone.utc)
+            await self.update_job(job)
+            self.logger.info("set_job_error_in_nats", job_id=job_id, error=str(error_str))
+        except Exception as e:
+            self.logger.error("failed_to_set_job_error_in_nats", job_id=job_id, error=str(e))
+            raise e
+
+    async def set_job_status(self, job_id, status, progress):
+        try:
+            job = await self.get_job(job_id)
+            if not job:
+                raise JobNotFoundError(job_id)
+            job.error = ""
+            job.error_code = None
+            job.status_at = datetime.now(timezone.utc)
+            job.status = status
+            job.progress = progress
+            await self.update_job(job)
+            self.logger.info("set_job_status_in_nats", job_id=job_id, status=status, progress=progress)
+        except Exception as e:
+            self.logger.error("failed_to_set_job_status_in_nats", job_id=job_id, error=str(e))
+            raise e
+
+    @asynccontextmanager
+    async def temp_audio(self, job_id: str, filename: str):
+        with tempfile.TemporaryDirectory(prefix=f"job-{job_id}-") as tmp_dir:
+            path = Path(tmp_dir) / filename
+            with path.open("wb") as f:
+                await self.audio_store.get(job_id, writeinto=f)
+            yield path
+

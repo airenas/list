@@ -30,7 +30,7 @@ class JobQueue(str, Enum):
     """Job queue enumeration."""
 
     START = "jobs.start"
-    CLEAN = "jobs.clean"
+    # CLEAN = "jobs.clean"
 
 
 class ErrorCode(str, Enum):
@@ -59,7 +59,7 @@ class TranscriptionJob(BaseModel):
     error_code: Optional[ErrorCode] = Field(
         None, description="Error code if job failed"
     )
-    file_path: Optional[str] = Field(None, description="Path to uploaded audio file")
+    file: Optional[str] = Field(None, description="Uploaded audio file name")
     metadata: Optional[dict] = Field(
         None, description="Additional metadata for the job"
     )
@@ -86,7 +86,7 @@ class TranscriptionJob(BaseModel):
                     "result": None,
                     "error": None,
                     "error_code": None,
-                    "file_path": "/uploads/audio.wav",
+                    "file": "/uploads/audio.wav",
                 }
             ]
         }
