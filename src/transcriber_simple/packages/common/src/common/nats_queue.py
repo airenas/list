@@ -1,9 +1,10 @@
 """File handling and validation utilities."""
+import asyncio
 from datetime import datetime, timezone
 from typing import Optional
 
 from nats.js.api import ObjectStoreConfig, ObjectMeta, KeyValueConfig, StreamConfig, RetentionPolicy, StorageType
-from nats.js.errors import ObjectNotFoundError
+from nats.js.errors import BucketNotFoundError, ObjectNotFoundError
 from nats.js.kv import KeyValue
 from nats.js.object_store import ObjectStore
 
@@ -11,6 +12,8 @@ from common.config import NatsSettings
 from common.exceptions import JobNotFoundError
 from common.logging_config import LoggerMixin
 from common.models import TranscriptionJob, JobStatus, JobQueue
+
+NATS_CONNECT_TIMEOUT = 5
 
 
 class NatsQueue(LoggerMixin):
@@ -33,27 +36,43 @@ class NatsQueue(LoggerMixin):
         """Startup NATS connection."""
         import nats
         self.logger.info("connecting_to_nats", url=self.settings.url)
-        self.nats = await nats.connect(
-            self.settings.url,
-            user=self.settings.user,
-            password=self.settings.password,
-        )
-        self.js = self.nats.jetstream()
-        self.logger.info("nats_connected", url=self.settings.url)
-        self.audio_store = await self._init_store(bucket=self.settings.audio_bucket, ttl=self.settings.ttl)
-        self.result_store = await self._init_store(bucket=self.settings.results_bucket, ttl=self.settings.ttl)
-        self.jobs_kv = await self._init_kv(bucket=self.settings.jobs_bucket, ttl=self.settings.ttl)
-        await self.js.add_stream(
-            StreamConfig(
-                name="JOBS",
-                subjects=[JobQueue.START.value, JobQueue.CLEAN.value],
-                retention=RetentionPolicy.WORK_QUEUE,
-                storage=StorageType.FILE,
-                max_age=24 * 3600,
+        self.nats = nats.NATS()
+        started = False
+        try:
+            try:
+                await asyncio.wait_for(
+                    self.nats.connect(
+                        self.settings.url,
+                        user=self.settings.user,
+                        password=self.settings.password,
+                    ),
+                    timeout=NATS_CONNECT_TIMEOUT,
+                )
+            except TimeoutError as e:
+                raise TimeoutError(
+                    f"NATS connection timed out after {NATS_CONNECT_TIMEOUT} seconds"
+                ) from e
+            self.js = self.nats.jetstream()
+            self.logger.info("nats_connected", url=self.settings.url)
+            self.audio_store = await self._init_store(bucket=self.settings.audio_bucket, ttl=self.settings.ttl)
+            self.result_store = await self._init_store(bucket=self.settings.results_bucket, ttl=self.settings.ttl)
+            self.jobs_kv = await self._init_kv(bucket=self.settings.jobs_bucket, ttl=self.settings.ttl)
+            await self.js.add_stream(
+                StreamConfig(
+                    name="JOBS",
+                    subjects=[JobQueue.START.value, JobQueue.CLEAN.value],
+                    retention=RetentionPolicy.WORK_QUEUE,
+                    storage=StorageType.FILE,
+                    max_age=24 * 3600,
+                )
             )
-        )
-        self.logger.info("init", bucket=self.settings.audio_bucket)
-        return self
+            self.logger.info("init", bucket=self.settings.audio_bucket)
+            started = True
+            return self
+        finally:
+            if not started:
+                await self.nats.close()
+                self.nats = None
 
     async def close(self) -> None:
         """Close NATS connection."""
@@ -66,7 +85,7 @@ class NatsQueue(LoggerMixin):
     async def _init_store(self, bucket: str, ttl: int) -> ObjectStore:
         try:
             return await self.js.object_store(bucket=bucket)
-        except BaseException:
+        except BucketNotFoundError:
             self.logger.info("creating_object_store", bucket=bucket, ttl=ttl)
             return await self.js.create_object_store(
                 bucket=bucket,
@@ -81,7 +100,7 @@ class NatsQueue(LoggerMixin):
     async def _init_kv(self, bucket: str, ttl: int) -> KeyValue:
         try:
             return await self.js.key_value(bucket=bucket)
-        except Exception:
+        except BucketNotFoundError:
             self.logger.info("creating_kv_store", bucket=bucket, ttl=ttl)
             return await self.js.create_key_value(
                 bucket=bucket,

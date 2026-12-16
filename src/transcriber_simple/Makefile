@@ -96,3 +96,4 @@ clean:
 	rm -rf $(VENV)
 	@echo "✓ Cleaned build artifacts"
 ####################################################################
+.EXPORT_ALL_VARIABLES:
