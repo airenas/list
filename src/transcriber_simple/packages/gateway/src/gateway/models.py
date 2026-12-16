@@ -78,24 +78,6 @@ class ResultResponse(BaseModel):
     }
 
 
-class CleanResponse(BaseModel):
-    """Response for cleanup operation."""
-
-    message: str = Field(..., description="Response message")
-    cleaned_count: int = Field(..., description="Number of cleaned jobs")
-
-    model_config = {
-        "json_schema_extra": {
-            "examples": [
-                {
-                    "message": "Cleaned 42 completed jobs.",
-                    "cleaned_count": 42,
-                }
-            ]
-        }
-    }
-
-
 class ErrorResponse(BaseModel):
     """Standard error response."""
 

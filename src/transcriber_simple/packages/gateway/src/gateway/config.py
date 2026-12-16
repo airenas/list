@@ -3,7 +3,7 @@
 from pydantic import Field, field_validator, ConfigDict
 from pydantic_settings import BaseSettings
 
-from common.config import RedisSettings, JobSettings
+from common.config import JobSettings, NatsSettings
 
 
 class ServerSettings(BaseSettings):
@@ -33,5 +33,5 @@ class Settings(BaseSettings):
     """Application settings."""
 
     server: ServerSettings = Field(default_factory=ServerSettings)
-    redis: RedisSettings = Field(default_factory=RedisSettings)
     job: JobSettings = Field(default_factory=JobSettings)
+    nats: NatsSettings = Field(default_factory=NatsSettings)

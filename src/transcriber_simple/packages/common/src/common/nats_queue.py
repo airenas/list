@@ -1,0 +1,230 @@
+"""File handling and validation utilities."""
+from datetime import datetime, timezone
+from typing import Optional
+
+from nats.js.api import ObjectStoreConfig, ObjectMeta, KeyValueConfig, StreamConfig, RetentionPolicy, StorageType
+from nats.js.errors import ObjectNotFoundError
+from nats.js.kv import KeyValue
+from nats.js.object_store import ObjectStore
+
+from common.config import NatsSettings
+from common.exceptions import JobNotFoundError
+from common.logging_config import LoggerMixin
+from common.models import TranscriptionJob, JobStatus, JobQueue
+
+
+class NatsQueue(LoggerMixin):
+    """Handles file operations and validation."""
+
+    def __init__(self, settings: NatsSettings):
+        """Initialize file handler.
+
+        Args:
+            settings: NATS and job configuration settings
+        """
+        self.settings = settings
+        self.nats = None
+        self.js = None
+        self.audio_store: ObjectStore | None = None
+        self.result_store: ObjectStore | None = None
+        self.jobs_kv: KeyValue | None = None
+
+    async def startup(self) -> 'NatsQueue':
+        """Startup NATS connection."""
+        import nats
+        self.logger.info("connecting_to_nats", url=self.settings.url)
+        self.nats = await nats.connect(
+            self.settings.url,
+            user=self.settings.user,
+            password=self.settings.password,
+        )
+        self.js = self.nats.jetstream()
+        self.logger.info("nats_connected", url=self.settings.url)
+        self.audio_store = await self._init_store(bucket=self.settings.audio_bucket, ttl=self.settings.ttl)
+        self.result_store = await self._init_store(bucket=self.settings.results_bucket, ttl=self.settings.ttl)
+        self.jobs_kv = await self._init_kv(bucket=self.settings.jobs_bucket, ttl=self.settings.ttl)
+        await self.js.add_stream(
+            StreamConfig(
+                name="JOBS",
+                subjects=[JobQueue.START.value, JobQueue.CLEAN.value],
+                retention=RetentionPolicy.WORK_QUEUE,
+                storage=StorageType.FILE,
+                max_age=24 * 3600,
+            )
+        )
+        self.logger.info("init", bucket=self.settings.audio_bucket)
+        return self
+
+    async def close(self) -> None:
+        """Close NATS connection."""
+        self.logger.info("closing_nats_connection")
+        if self.nats:
+            await self.nats.drain()
+            await self.nats.close()
+            self.logger.info("nats_connection_closed")
+
+    async def _init_store(self, bucket: str, ttl: int) -> ObjectStore:
+        try:
+            return await self.js.object_store(bucket=bucket)
+        except BaseException:
+            self.logger.info("creating_object_store", bucket=bucket, ttl=ttl)
+            return await self.js.create_object_store(
+                bucket=bucket,
+                config=ObjectStoreConfig(
+                    bucket=bucket,
+                    ttl=ttl,
+                    description=f"Bucket {bucket}",
+                    storage=StorageType.FILE,
+                )
+            )
+
+    async def _init_kv(self, bucket: str, ttl: int) -> KeyValue:
+        try:
+            return await self.js.key_value(bucket=bucket)
+        except Exception:
+            self.logger.info("creating_kv_store", bucket=bucket, ttl=ttl)
+            return await self.js.create_key_value(
+                bucket=bucket,
+                config=KeyValueConfig(
+                    bucket=bucket,
+                    ttl=ttl,
+                    description=f"Bucket {bucket}",
+                    storage=StorageType.FILE,
+                )
+            )
+
+    async def save_file(self, file: 'UploadFile', job_id: str, filename: str) -> str:
+        """Validate and save uploaded file.
+
+        Args:
+            file: Uploaded file
+            job_id: Job ID for organizing files
+            filename: Name of the file
+
+        Returns:
+            Saved file path
+        """
+        info = await self.audio_store.put(
+            job_id,
+            file.file,
+            meta=ObjectMeta(name=job_id, description=filename),
+        )
+        self.logger.info(
+            "file_saved_to_nats",
+            job_id=job_id,
+            filename=filename,
+            size=info.size,
+            bucket=self.settings.audio_bucket,
+        )
+        return job_id
+
+    async def start_job(
+            self, job_id: str, file_path: str, params: dict
+    ) -> str:
+
+        """Enqueue a transcribe job by pushing job_id to queue.
+
+        Args:
+            job_id: Job ID
+            file_path: Path to audio file (on disk)
+            params: Job parameters (recognizer, numberOfSpeakers, etc)
+
+        Returns:
+            Job ID
+
+        Raises:
+            RedisConnectionError: If Redis connection fails
+        """
+        try:
+            # Create job object
+            job_data = TranscriptionJob(
+                id=job_id,
+                status=JobStatus.UPLOADED,
+                file_path=file_path,
+                params=params,
+                started_at=datetime.now(timezone.utc),
+                status_at=datetime.now(timezone.utc),
+                progress=10,
+                error_code=None,
+                text=None,
+                error="",
+                retry_count=0,
+            )
+
+            await self.jobs_kv.put(job_id, job_data.model_dump_json().encode())
+
+            await self.js.publish(
+                JobQueue.START.value,
+                job_id.encode(),
+                headers={"Id": job_id},
+            )
+            return job_id
+        except Exception as e:
+            self.logger.error(
+                "failed_to_enqueue_transcribe", job_id=job_id, error=str(e)
+            )
+            raise
+
+    async def get_job(self, job_id: str) -> Optional[TranscriptionJob]:
+        """Get job by ID from Redis.
+
+        Args:
+            job_id: Job ID
+
+        Returns:
+            TranscriptionJob or None if not found
+        """
+        try:
+            entry = await self.jobs_kv.get(job_id)
+            if not entry or not entry.value:
+                return None
+            job_json = entry.value.decode()
+            return TranscriptionJob.model_validate_json(job_json)
+        except Exception as e:
+            self.logger.error("failed_to_get_job", job_id=job_id, error=str(e))
+            return None
+
+    async def get_file(self, job_id, name) -> Optional[bytes]:
+        try:
+            res = await self.result_store.get(f"{job_id}/{name}")
+        except ObjectNotFoundError:
+            return None  # missing or expired by TTL
+        except Exception as e:
+            self.logger.error("failed_to_get_bytes", job_id=job_id, name=name, error=str(e))
+            raise
+        return res.data
+
+    async def get_txt(self, job_id, name) -> Optional[str]:
+        res = await self.get_file(job_id, name)
+        if res is not None:
+            return res.decode()
+        return None
+
+    async def ping(self):
+        """Ping NATS server to check connection."""
+        if self.nats:
+            await self.nats.ping()
+
+    async def watch_job(self, job_id: str):
+        # default include_history=False: first the latest value, then live updates
+        return await self.jobs_kv.watch(job_id, ignore_deletes=False)
+
+    async def delete(self, job_id):
+        """Delete job from NATS KV and object store.
+
+        Args:
+            job_id: Job ID to delete
+        """
+        try:
+            job = await self.get_job(job_id)
+            if not job:
+                raise JobNotFoundError(job_id)
+            if job.available_results:
+                for name in job.available_results:
+                    await self.result_store.delete(f"{job_id}/{name}")
+            await self.audio_store.delete(job_id)
+            await self.jobs_kv.delete(job_id)
+            self.logger.info("deleted_job_from_nats", job_id=job_id)
+        except Exception as e:
+            self.logger.error("failed_to_delete_job_from_nats", job_id=job_id, error=str(e))
+            raise e

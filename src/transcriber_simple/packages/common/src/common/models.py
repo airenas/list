@@ -26,6 +26,13 @@ class JobStatus(str, Enum):
     SERVICE_ERROR = "SERVICE_ERROR"
 
 
+class JobQueue(str, Enum):
+    """Job queue enumeration."""
+
+    START = "jobs.start"
+    CLEAN = "jobs.clean"
+
+
 class ErrorCode(str, Enum):
     """Error code enumeration."""
 
@@ -41,10 +48,10 @@ class TranscriptionJob(BaseModel):
     started_at: Optional[datetime] = Field(None, description="Job start timestamp")
     status_at: Optional[datetime] = Field(None, description="Job status timestamp")
     progress: Optional[int] = Field(None, description="Progress percentage")
-    result: Optional[str] = Field(None, description="Transcription result")
-    lattice_result: Optional[str] = Field(
-        None, description="Transcription lattice result"
-    )
+    text: Optional[str] = Field(None, description="Transcription result")
+    # lattice_result: Optional[str] = Field(
+    #     None, description="Transcription lattice result"
+    # )
     available_results: Optional[list[str]] = Field(
         None, description="Available results files"
     )

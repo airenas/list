@@ -36,6 +36,32 @@ services:
     stop_grace_period: 10s
     restart: unless-stopped
 
+  nats:
+    image: nats:2.15-scratch
+    container_name: transcriber-nats
+    command: ["-c", "/etc/nats/nats.conf"]
+    ports:
+      - "127.0.0.1:4222:4222"
+    environment:
+      NATS_SERVER_NAME: ${NATS_SERVER_NAME}
+      NATS_MAX_CONNECTIONS: ${NATS_MAX_CONNECTIONS}
+      NATS_MAX_FILE_STORE: ${NATS_MAX_FILE_STORE}
+      NATS_MAX_MEMORY_STORE: ${NATS_MAX_MEMORY_STORE}
+      NATS_USER: ${NATS_USER}
+      NATS_PASS: ${NATS_PASS}
+    volumes:
+      - ./config/nats/nats.conf:/etc/nats/nats.conf:ro
+      - nats-data:/data  
+
+  nats-box:
+    image: natsio/nats-box:latest
+    profiles: [tools]
+    environment:
+      NATS_URL: nats://transcriber-nats:4222
+      NATS_USER: ${NATS_USER}
+      NATS_PASSWORD: ${NATS_PASS}
+    depends_on: [nats]      
+
   gateway:
     image: airenas/ts-gateway:dev
     container_name: transcriber-gateway
@@ -81,4 +107,6 @@ volumes:
   transcriber-data:
     driver: local
   model:
+    driver: local
+  nats-data:
     driver: local
