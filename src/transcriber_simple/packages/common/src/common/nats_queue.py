@@ -22,7 +22,7 @@ from nats.js.object_store import ObjectStore
 from common.config import NatsSettings
 from common.exceptions import JobNotFoundError
 from common.logging_config import LoggerMixin
-from common.models import ErrorCode, JobStatus, QueueName, StreamName, TranscriptionJob
+from common.models import ErrorCode, JobStatus, QueueName, StreamName, TranscriptionJob, Results
 
 NATS_CONNECT_TIMEOUT = 5
 ACK_WAIT = 90  # seconds to wait for ack before redelivery
@@ -80,7 +80,7 @@ class NatsQueue(LoggerMixin):
             await self.js.add_stream(
                 StreamConfig(
                     name=StreamName.JOBS.value,
-                    subjects=[QueueName.START.value],
+                    subjects=QueueName.all(),
                     retention=RetentionPolicy.WORK_QUEUE,
                     storage=StorageType.FILE,
                     max_age=24 * 3600,
@@ -168,27 +168,26 @@ class NatsQueue(LoggerMixin):
         )
         return job_id
 
-    async def save_result_file(self, txt: str, job_id: str, filename: str) -> str:
+    async def save_result_file(self, txt: str, job_id: str, result: Results) -> str:
         """Validate and save uploaded file.
 
         Args:
             txt: Result text to save
             job_id: Job ID for organizing files
-            filename: Name of the file
-
+            result: Result type (e.g., TRANSCRIPTION_JSON, DIARIZATION_RTTM)
         Returns:
             Saved file path
         """
-        name = f"{job_id}/{filename}"
+        name = result_key(job_id, result)
         info = await self.results_store.put(
             name,
             data=txt.encode(),
-            meta=ObjectMeta(name=job_id, description=filename),
+            meta=ObjectMeta(name=job_id, description=result.value),
         )
         self.logger.info(
             "file_saved_to_nats",
             job_id=name,
-            filename=filename,
+            filename=result.value,
             size=info.size,
             bucket=self.settings.results_bucket,
         )
@@ -265,20 +264,20 @@ class NatsQueue(LoggerMixin):
             self.logger.error("failed_to_get_job", job_id=job_id, error=str(e))
             return None
 
-    async def get_file(self, job_id, name) -> bytes | None:
+    async def get_file(self, job_id, result: Results) -> bytes | None:
         try:
-            res = await self.results_store.get(f"{job_id}/{name}")
+            res = await self.results_store.get(result_key(job_id, result))
         except ObjectNotFoundError:
             return None  # missing or expired by TTL
         except Exception as e:
             self.logger.error(
-                "failed_to_get_bytes", job_id=job_id, name=name, error=str(e)
+                "failed_to_get_bytes", job_id=job_id, name=result.value, error=str(e)
             )
             raise
         return res.data
 
-    async def get_txt(self, job_id, name) -> str | None:
-        res = await self.get_file(job_id, name)
+    async def get_txt(self, job_id, result: Results) -> str | None:
+        res = await self.get_file(job_id, result)
         if res is not None:
             return res.decode()
         return None
@@ -383,3 +382,30 @@ class NatsQueue(LoggerMixin):
             with path.open("wb") as f:
                 await self.audio_store.get(job_id, writeinto=f)
             yield path
+
+    async def publish(self, queue: QueueName, id_: str, payload: dict | None = None):
+        """Publish a message to a NATS queue.
+
+        Args:
+            queue: Queue name
+            id_: Job ID
+            payload: Parameters to send
+        """
+        # payload = payload or {}
+        # str_json = json.dumps(payload)
+        await self.js.publish(
+            queue.value,
+            payload=id_.encode(),
+            headers=None,
+        )
+
+    async def result_exists(self, job_id: str, result: Results):
+        try:
+            info = await self.results_store.get_info(result_key(job_id, result))
+            return not info.deleted
+        except ObjectNotFoundError:
+            return False
+
+
+def result_key(job_id: str, result: Results) -> str:
+    return f"{job_id}/{result.value}"

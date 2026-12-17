@@ -4,19 +4,30 @@ import asyncio
 import signal
 
 import torch
+
 from common.logging_config import LoggerMixin, configure_logging, get_logger
 from common.nats_queue import NatsQueue
-
-from worker.config import Settings
-from worker.transcriber_worker import TranscriberWorker
+from worker import TranscriberWorker
+from worker.base_worker import BaseWorker
+from worker.config import Settings, WorkerName
+from worker.diarization_worker import DiarizationWorker
+from worker.result_make_worker import ResultMakeWorker
+from worker.start_worker import StartWorker
 
 logger = get_logger(__name__)
+
+WORKERS: dict[WorkerName, type[BaseWorker]] = {
+    WorkerName.START: StartWorker,
+    WorkerName.TRANSCRIBER: TranscriberWorker,
+    WorkerName.DIARIZE: DiarizationWorker,
+    WorkerName.RESULT_MAKE: ResultMakeWorker,
+}
 
 
 class WorkerApp(LoggerMixin):
     def __init__(self, settings: Settings):
         self.settings = settings
-        self.nats: NatsQueue = NatsQueue(settings.nats)
+        self.nats = NatsQueue(settings.nats)
 
     async def start(self) -> None:
         stop = asyncio.Event()
@@ -27,14 +38,29 @@ class WorkerApp(LoggerMixin):
         self.logger.info("worker_app_starting")
         self.nats = await self.nats.startup()
         try:
-            transcriber = TranscriberWorker(self.settings, self.nats)
-            await transcriber.load_models()
-            await transcriber.run(
-                stop
-            )  # returns after a signal, once the current job is done
+            workers = []
+            for name, wrk in WORKERS.items():
+                if name in self.settings.worker.enabled:
+                    self.logger.info("starting_worker", worker=name.value)
+                    workers.append(wrk(self.settings, self.nats, name=name.value))
+            await asyncio.gather(*(w.initialize() for w in workers))
+            await self._run_all(workers, stop)
         finally:
             await self.nats.close()
             self.logger.info("worker_stopped")
+
+    async def _run_all(self, workers, stop: asyncio.Event) -> None:
+        async def guarded(w: BaseWorker) -> None:
+            try:
+                await w.run(stop)
+            except Exception:
+                self.logger.exception("worker_crashed", worker=type(w).__name__)
+                stop.set()  # tell the others to shut down
+                raise
+
+        async with asyncio.TaskGroup() as tg:  # Python 3.11+
+            for w in workers:
+                tg.create_task(guarded(w))
 
     def _on_signal(self, sig: signal.Signals, stop: asyncio.Event) -> None:
         self.logger.info("shutdown_signal_received", signal=sig.name)

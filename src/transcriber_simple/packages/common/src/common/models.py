@@ -12,6 +12,9 @@ class Results(str, Enum):
     RESULT_TXT = "result.txt"
     RESULT_FINAL_TXT = "resultFinal.txt"
     LATTICE_RESULT = "lat.restored.txt"
+    TRANSCRIPTION_JSON = "transcription.json"
+    DIARIZATION_RTTM = "diarization.rttm"
+    DURATION_TXT = "duration.txt"
 
 
 class JobStatus(str, Enum):
@@ -29,7 +32,15 @@ class QueueName(str, Enum):
     """Job queue enumeration."""
 
     START = "jobs.start"
-    # CLEAN = "jobs.clean"
+    DIARIZE = "jobs.diarize"
+    TRANSCRIBE = "jobs.transcribe"
+    RESULT_MAKE = "jobs.result_make"
+
+    @classmethod
+    def all(cls) -> list[str]:
+        """Return all queue names."""
+        res = [cls.TRANSCRIBE, cls.START, cls.DIARIZE, cls.RESULT_MAKE]
+        return [v.value for v in res]
 
 
 class StreamName(str, Enum):

@@ -1,6 +1,6 @@
 """Worker package for transcriber service."""
 
-from worker.transcriber import TranscriberBase
+from worker.transcription.transcriber import TranscriberBase
 from worker.transcriber_worker import TranscriberWorker
 
 

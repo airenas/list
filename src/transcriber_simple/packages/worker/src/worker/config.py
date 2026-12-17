@@ -1,8 +1,19 @@
 """Configuration management with validation."""
+from enum import Enum
 
-from common.config import JobSettings, NatsSettings
 from pydantic import ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings
+
+from common.config import JobSettings, NatsSettings
+
+
+class WorkerName(str, Enum):
+    """Job queue enumeration."""
+
+    START = "start-worker"
+    TRANSCRIBER = "transcriber-worker"
+    DIARIZE = "diarization-worker"
+    RESULT_MAKE = "result-make-worker"
 
 
 class WorkerSettings(BaseSettings):
@@ -16,6 +27,10 @@ class WorkerSettings(BaseSettings):
         default=4, description="Max redelivery attempts for NATS"
     )
     retry_delay: int = Field(default=15, description="Retry delay in seconds for NATS")
+    enabled: list[WorkerName] = Field(
+        default=[WorkerName.START, WorkerName.TRANSCRIBER, WorkerName.DIARIZE, WorkerName.RESULT_MAKE],
+        description="List of enabled workers",
+    )
 
     @field_validator("log_level")
     @classmethod
