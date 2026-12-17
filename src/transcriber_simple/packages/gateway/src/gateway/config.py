@@ -1,9 +1,8 @@
 """Configuration management with validation."""
 
-from pydantic import Field, field_validator, ConfigDict
-from pydantic_settings import BaseSettings
-
 from common.config import JobSettings, NatsSettings
+from pydantic import ConfigDict, Field, field_validator
+from pydantic_settings import BaseSettings
 
 
 class ServerSettings(BaseSettings):

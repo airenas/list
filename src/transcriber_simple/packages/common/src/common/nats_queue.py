@@ -1,13 +1,20 @@
 """File handling and validation utilities."""
+
 import asyncio
 import tempfile
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
-from nats.js.api import ObjectStoreConfig, ObjectMeta, KeyValueConfig, StreamConfig, RetentionPolicy, StorageType, \
-    ConsumerConfig
+from nats.js.api import (
+    ConsumerConfig,
+    KeyValueConfig,
+    ObjectMeta,
+    ObjectStoreConfig,
+    RetentionPolicy,
+    StorageType,
+    StreamConfig,
+)
 from nats.js.errors import BucketNotFoundError, ObjectNotFoundError
 from nats.js.kv import KeyValue
 from nats.js.object_store import ObjectStore
@@ -15,7 +22,7 @@ from nats.js.object_store import ObjectStore
 from common.config import NatsSettings
 from common.exceptions import JobNotFoundError
 from common.logging_config import LoggerMixin
-from common.models import TranscriptionJob, JobStatus, ErrorCode, StreamName, QueueName
+from common.models import ErrorCode, JobStatus, QueueName, StreamName, TranscriptionJob
 
 NATS_CONNECT_TIMEOUT = 5
 ACK_WAIT = 90  # seconds to wait for ack before redelivery
@@ -38,9 +45,10 @@ class NatsQueue(LoggerMixin):
         self.results_store: ObjectStore | None = None
         self.jobs_kv: KeyValue | None = None
 
-    async def startup(self) -> 'NatsQueue':
+    async def startup(self) -> "NatsQueue":
         """Startup NATS connection."""
         import nats
+
         self.logger.info("connecting_to_nats", url=self.settings.url)
         self.nats = nats.NATS()
         started = False
@@ -60,9 +68,15 @@ class NatsQueue(LoggerMixin):
                 ) from e
             self.js = self.nats.jetstream()
             self.logger.info("nats_connected", url=self.settings.url)
-            self.audio_store = await self._init_store(bucket=self.settings.audio_bucket, ttl=self.settings.ttl)
-            self.results_store = await self._init_store(bucket=self.settings.results_bucket, ttl=self.settings.ttl)
-            self.jobs_kv = await self._init_kv(bucket=self.settings.jobs_bucket, ttl=self.settings.ttl)
+            self.audio_store = await self._init_store(
+                bucket=self.settings.audio_bucket, ttl=self.settings.ttl
+            )
+            self.results_store = await self._init_store(
+                bucket=self.settings.results_bucket, ttl=self.settings.ttl
+            )
+            self.jobs_kv = await self._init_kv(
+                bucket=self.settings.jobs_bucket, ttl=self.settings.ttl
+            )
             await self.js.add_stream(
                 StreamConfig(
                     name=StreamName.JOBS.value,
@@ -76,7 +90,7 @@ class NatsQueue(LoggerMixin):
             await self.js.add_stream(
                 StreamConfig(
                     name=StreamName.ADVISORIES.value,
-                    subjects=['$JS.EVENT.ADVISORY.>'],
+                    subjects=["$JS.EVENT.ADVISORY.>"],
                     retention=RetentionPolicy.LIMITS,
                     storage=StorageType.FILE,
                     max_age=7 * 24 * 3600,
@@ -111,7 +125,7 @@ class NatsQueue(LoggerMixin):
                     ttl=ttl,
                     description=f"Bucket {bucket}",
                     storage=StorageType.FILE,
-                )
+                ),
             )
 
     async def _init_kv(self, bucket: str, ttl: int) -> KeyValue:
@@ -126,10 +140,10 @@ class NatsQueue(LoggerMixin):
                     ttl=ttl,
                     description=f"Bucket {bucket}",
                     storage=StorageType.FILE,
-                )
+                ),
             )
 
-    async def save_file(self, file: 'UploadFile', job_id: str, filename: str) -> str:
+    async def save_file(self, file: "UploadFile", job_id: str, filename: str) -> str:
         """Validate and save uploaded file.
 
         Args:
@@ -180,10 +194,7 @@ class NatsQueue(LoggerMixin):
         )
         return job_id
 
-    async def start_job(
-            self, job_id: str, file_name: str, params: dict
-    ) -> str:
-
+    async def start_job(self, job_id: str, file_name: str, params: dict) -> str:
         """Enqueue a transcribe job by pushing job_id to queue.
 
         Args:
@@ -204,8 +215,8 @@ class NatsQueue(LoggerMixin):
                 status=JobStatus.UPLOADED,
                 file=file_name,
                 params=params,
-                started_at=datetime.now(timezone.utc),
-                status_at=datetime.now(timezone.utc),
+                started_at=datetime.now(UTC),
+                status_at=datetime.now(UTC),
                 progress=10,
                 error_code=None,
                 text=None,
@@ -235,7 +246,7 @@ class NatsQueue(LoggerMixin):
             config=ConsumerConfig(ack_wait=ACK_WAIT, max_deliver=MAX_DELIVER),
         )
 
-    async def get_job(self, job_id: str) -> Optional[TranscriptionJob]:
+    async def get_job(self, job_id: str) -> TranscriptionJob | None:
         """Get job by ID from Redis.
 
         Args:
@@ -254,17 +265,19 @@ class NatsQueue(LoggerMixin):
             self.logger.error("failed_to_get_job", job_id=job_id, error=str(e))
             return None
 
-    async def get_file(self, job_id, name) -> Optional[bytes]:
+    async def get_file(self, job_id, name) -> bytes | None:
         try:
             res = await self.results_store.get(f"{job_id}/{name}")
         except ObjectNotFoundError:
             return None  # missing or expired by TTL
         except Exception as e:
-            self.logger.error("failed_to_get_bytes", job_id=job_id, name=name, error=str(e))
+            self.logger.error(
+                "failed_to_get_bytes", job_id=job_id, name=name, error=str(e)
+            )
             raise
         return res.data
 
-    async def get_txt(self, job_id, name) -> Optional[str]:
+    async def get_txt(self, job_id, name) -> str | None:
         res = await self.get_file(job_id, name)
         if res is not None:
             return res.decode()
@@ -296,7 +309,9 @@ class NatsQueue(LoggerMixin):
             await self.jobs_kv.delete(job_id)
             self.logger.info("deleted_job_from_nats", job_id=job_id)
         except Exception as e:
-            self.logger.error("failed_to_delete_job_from_nats", job_id=job_id, error=str(e))
+            self.logger.error(
+                "failed_to_delete_job_from_nats", job_id=job_id, error=str(e)
+            )
             raise e
 
     async def update_job(self, job: TranscriptionJob):
@@ -309,7 +324,9 @@ class NatsQueue(LoggerMixin):
             await self.jobs_kv.put(job.id, job.model_dump_json().encode())
             self.logger.info("updated_job_in_nats", job_id=job.id)
         except Exception as e:
-            self.logger.error("failed_to_update_job_in_nats", job_id=job.id, error=str(e))
+            self.logger.error(
+                "failed_to_update_job_in_nats", job_id=job.id, error=str(e)
+            )
             raise e
 
     async def set_job_error(self, job_id: str, error_str: str):
@@ -325,11 +342,15 @@ class NatsQueue(LoggerMixin):
                 raise JobNotFoundError(job_id)
             job.error = str(error_str)
             job.error_code = ErrorCode.SERVICE_ERROR
-            job.status_at = datetime.now(timezone.utc)
+            job.status_at = datetime.now(UTC)
             await self.update_job(job)
-            self.logger.info("set_job_error_in_nats", job_id=job_id, error=str(error_str))
+            self.logger.info(
+                "set_job_error_in_nats", job_id=job_id, error=str(error_str)
+            )
         except Exception as e:
-            self.logger.error("failed_to_set_job_error_in_nats", job_id=job_id, error=str(e))
+            self.logger.error(
+                "failed_to_set_job_error_in_nats", job_id=job_id, error=str(e)
+            )
             raise e
 
     async def set_job_status(self, job_id, status, progress):
@@ -339,13 +360,20 @@ class NatsQueue(LoggerMixin):
                 raise JobNotFoundError(job_id)
             job.error = ""
             job.error_code = None
-            job.status_at = datetime.now(timezone.utc)
+            job.status_at = datetime.now(UTC)
             job.status = status
             job.progress = progress
             await self.update_job(job)
-            self.logger.info("set_job_status_in_nats", job_id=job_id, status=status, progress=progress)
+            self.logger.info(
+                "set_job_status_in_nats",
+                job_id=job_id,
+                status=status,
+                progress=progress,
+            )
         except Exception as e:
-            self.logger.error("failed_to_set_job_status_in_nats", job_id=job_id, error=str(e))
+            self.logger.error(
+                "failed_to_set_job_status_in_nats", job_id=job_id, error=str(e)
+            )
             raise e
 
     @asynccontextmanager

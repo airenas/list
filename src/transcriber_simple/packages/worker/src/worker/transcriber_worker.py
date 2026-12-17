@@ -1,16 +1,17 @@
 """Transcriber worker that processes transcription jobs from queue."""
+
 import asyncio
 from pathlib import Path
 
 import av
 import nats.errors
 import soundfile as sf
+from common.exceptions import JobProcessingError
+from common.logging_config import LoggerMixin, get_logger
+from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob
+from common.nats_queue import ACK_WAIT, NatsQueue
 from zipformer_lt.asr import Transcription
 
-from common.exceptions import JobProcessingError
-from common.logging_config import get_logger, LoggerMixin
-from common.models import JobStatus, Results, TranscriptionJob, StreamName, QueueName
-from common.nats_queue import NatsQueue, ACK_WAIT
 from worker.config import Settings
 from worker.transcriber import ZipformerSSLTranscriber
 
@@ -28,15 +29,15 @@ def get_duration(file_path):
 
 
 def convert(
-        src: str,
-        dst: str,
-        sr: int = 16000,
-        codec: str = "pcm_s16le",
-        layout: str = "mono",
-        bit_rate: int | None = None,
+    src: str,
+    dst: str,
+    sr: int = 16000,
+    codec: str = "pcm_s16le",
+    layout: str = "mono",
+    bit_rate: int | None = None,
 ) -> None:
     with av.open(src) as inp, av.open(
-            dst, "w"
+        dst, "w"
     ) as out:  # output format comes from the extension
         out_stream = out.add_stream(codec, rate=sr, layout=layout)
         if bit_rate:
@@ -48,7 +49,7 @@ def convert(
             layout=layout,
             rate=sr,
             frame_size=out_stream.frame_size
-                       or 0,  # lossy codecs need fixed frame sizes
+            or 0,  # lossy codecs need fixed frame sizes
         )
 
         def encode(frames):
@@ -68,9 +69,9 @@ class TranscriberWorker(LoggerMixin):
     """Worker that processes transcription jobs from Redis queue."""
 
     def __init__(
-            self,
-            settings: Settings,
-            nats_: NatsQueue,
+        self,
+        settings: Settings,
+        nats_: NatsQueue,
     ):
         """Initialize transcriber worker.
 
@@ -86,7 +87,9 @@ class TranscriberWorker(LoggerMixin):
 
     async def load_models(self):
         """Load the transcription model."""
-        self.logger.info("loading_transcription_model", model_path=self.settings.worker.model_path)
+        self.logger.info(
+            "loading_transcription_model", model_path=self.settings.worker.model_path
+        )
         self.transcriber = ZipformerSSLTranscriber(self.settings.worker.model_path)
         self.logger.info("transcription_model_loaded")
 
@@ -126,7 +129,9 @@ class TranscriberWorker(LoggerMixin):
         self.logger.error("job_processing_error", job_id=job_id, error=str(e))
         await self.nats.set_job_error(job_id, str(e))
 
-    async def _set_job_status(self, job_id: str, status: JobStatus, progress: int | None = None):
+    async def _set_job_status(
+        self, job_id: str, status: JobStatus, progress: int | None = None
+    ):
         """Set job status in NATS."""
         self.logger.info("job_status_update", job_id=job_id, status=status)
         await self.nats.set_job_status(job_id, status, progress)
@@ -146,8 +151,12 @@ class TranscriberWorker(LoggerMixin):
         attempt = msg.metadata.num_delivered  # 1, 2, 3 ...
         self.logger.info("job_received", job_id=job_id, attempt=attempt)
         if attempt > self.settings.worker.max_redeliver:
-            self.logger.error("job_exceeded_max_attempts", job_id=job_id, attempt=attempt)
-            await self._set_job_error(job_id, Exception("Exceeded max redeliver attempts"))
+            self.logger.error(
+                "job_exceeded_max_attempts", job_id=job_id, attempt=attempt
+            )
+            await self._set_job_error(
+                job_id, Exception("Exceeded max redeliver attempts")
+            )
             await msg.ack()  # remove it from the queue for good
             return
         keeper = asyncio.create_task(self._keep_alive(msg, job_id, ACK_WAIT / 3))
@@ -161,7 +170,13 @@ class TranscriberWorker(LoggerMixin):
                 await self._process(job)
                 await msg.ack()
             except Exception as e:
-                self.logger.error("job_failed", job_id=job_id, attempt=attempt, error=str(e), exc_info=True)
+                self.logger.error(
+                    "job_failed",
+                    job_id=job_id,
+                    attempt=attempt,
+                    error=str(e),
+                    exc_info=True,
+                )
                 if attempt >= self.settings.worker.max_redeliver:
                     try:
                         await self._set_job_error(job_id, e)
@@ -214,9 +229,7 @@ class TranscriberWorker(LoggerMixin):
                 logger.info(
                     "converting_audio_file", job_id=job.id, from_ext=ext, to_ext=".wav"
                 )
-                await asyncio.to_thread(
-                    convert, file_path, wanted
-                )
+                await asyncio.to_thread(convert, file_path, wanted)
                 file_path = wanted
 
             await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 50)
@@ -224,9 +237,7 @@ class TranscriberWorker(LoggerMixin):
 
             # Perform transcription
             logger.info("starting_transcription", job_id=job_id)
-            result = await asyncio.to_thread(
-                self.transcriber.transcribe, file_path
-            )
+            result = await asyncio.to_thread(self.transcriber.transcribe, file_path)
             logger.info("transcription_completed", job_id=job_id)
             await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 90)
 
@@ -235,8 +246,12 @@ class TranscriberWorker(LoggerMixin):
             duration = get_duration(file_path)
             lattice_result = make_lattice(result, duration)
 
-            await self.nats.save_result_file(text, job_id, Results.RESULT_FINAL_TXT.value)
-            await self.nats.save_result_file(lattice_result, job_id, Results.LATTICE_RESULT.value)
+            await self.nats.save_result_file(
+                text, job_id, Results.RESULT_FINAL_TXT.value
+            )
+            await self.nats.save_result_file(
+                lattice_result, job_id, Results.LATTICE_RESULT.value
+            )
 
             job = await self.nats.get_job(job_id)  # refresh job from NATS
             job.status = JobStatus.COMPLETED

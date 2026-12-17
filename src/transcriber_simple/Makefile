@@ -74,7 +74,9 @@ test/cov: check/venv
 	@echo "Coverage report generated in htmlcov/index.html"
 ####################################################################
 lint: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check packages/*/src packages/*/tests
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check packages/*/src packages/*/tests####################################################################
+lint/fix: check/venv
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check --fix packages/*/src packages/*/tests 
 ####################################################################
 format: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m black packages/*/src packages/*/tests

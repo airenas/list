@@ -1,12 +1,9 @@
 """Tests for job queue management."""
 
-import pytest
-from unittest.mock import patch, MagicMock, Mock
-from datetime import datetime, timezone
-import json
+from unittest.mock import MagicMock, patch
 
 import fakeredis
-
+import pytest
 from common.config import JobSettings, RedisSettings
 from common.exceptions import JobNotFoundError
 from common.job_queue import JobManager
@@ -16,18 +13,17 @@ from common.models import JobStatus, TranscriptionJob
 @pytest.fixture
 def job_manager():
     """Create job manager with mocked Redis."""
-    with patch("common.job_queue.redis.from_url"):
-        with patch("common.job_queue.redis.Redis"):
-            redis_settings = RedisSettings()
-            job_settings = JobSettings()
-            manager = JobManager(
-                redis_settings=redis_settings, job_settings=job_settings
-            )
-            manager.redis_conn = MagicMock()
-            manager.redis_conn.ping = MagicMock()
-            manager.queue_transcribe = MagicMock()
-            manager.queue_delete = MagicMock()
-            return manager
+    with patch("common.job_queue.redis.from_url"), patch("common.job_queue.redis.Redis"):
+        redis_settings = RedisSettings()
+        job_settings = JobSettings()
+        manager = JobManager(
+            redis_settings=redis_settings, job_settings=job_settings
+        )
+        manager.redis_conn = MagicMock()
+        manager.redis_conn.ping = MagicMock()
+        manager.queue_transcribe = MagicMock()
+        manager.queue_delete = MagicMock()
+        return manager
 
 
 class TestJobManager:

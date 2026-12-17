@@ -1,13 +1,12 @@
 """Tests for API endpoints."""
 
-import pytest
 from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock, patch
-from fastapi.testclient import TestClient
-from numpy.f2py.crackfortran import ignorecontains
 
+import pytest
+from common.models import JobStatus, Results, TranscriptionJob
+from fastapi.testclient import TestClient
 from gateway.api import APIServer
-from common.models import JobStatus, TranscriptionJob, Results
 from gateway.config import Settings
 
 

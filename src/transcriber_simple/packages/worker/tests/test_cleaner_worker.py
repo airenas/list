@@ -126,7 +126,6 @@ class TestCleanerWorker:
 
         def stop_after_poll(*args, **kwargs):
             worker.running = False
-            return None
 
         worker.redis_conn.blpop.side_effect = stop_after_poll
         worker._process_jobs()

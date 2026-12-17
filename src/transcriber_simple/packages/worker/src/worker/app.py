@@ -1,11 +1,12 @@
 """Main worker application: transcriber worker in one async process."""
+
 import asyncio
 import signal
 
 import torch
-
 from common.logging_config import LoggerMixin, configure_logging, get_logger
 from common.nats_queue import NatsQueue
+
 from worker.config import Settings
 from worker.transcriber_worker import TranscriberWorker
 
@@ -28,7 +29,9 @@ class WorkerApp(LoggerMixin):
         try:
             transcriber = TranscriberWorker(self.settings, self.nats)
             await transcriber.load_models()
-            await transcriber.run(stop)     # returns after a signal, once the current job is done
+            await transcriber.run(
+                stop
+            )  # returns after a signal, once the current job is done
         finally:
             await self.nats.close()
             self.logger.info("worker_stopped")

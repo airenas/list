@@ -3,34 +3,33 @@
 import asyncio
 import uuid
 from pathlib import Path
-from typing import Optional
 from urllib.parse import quote
 
+from common.exceptions import (
+    FileTooLargeError,
+    JobNotFoundError,
+    RedisConnectionError,
+    TranscriberException,
+    UnsupportedFormatError,
+)
+from common.logging_config import LoggerMixin, get_logger
+from common.models import (
+    JobStatus,
+    TranscriptionJob,
+)
+from common.nats_queue import NatsQueue
 from fastapi import (
     FastAPI,
-    UploadFile,
     File,
     Form,
     HTTPException,
+    UploadFile,
     WebSocket,
     WebSocketDisconnect,
 )
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
 
-from common.exceptions import (
-    TranscriberException,
-    JobNotFoundError,
-    FileTooLargeError,
-    UnsupportedFormatError,
-    RedisConnectionError,
-)
-from common.logging_config import get_logger, LoggerMixin
-from common.models import (
-    JobStatus,
-    TranscriptionJob,
-)
-from common.nats_queue import NatsQueue
 from gateway.config import Settings
 from gateway.models import StatusResponse, UploadResponse
 
@@ -112,9 +111,9 @@ class APIServer(LoggerMixin):
             summary="Upload audio file for transcription",
         )
         async def upload(
-                recognizer: Optional[str] = Form(None),
-                numberOfSpeakers: Optional[int] = Form(None),
-                file: UploadFile = File(...),
+            recognizer: str | None = Form(None),
+            numberOfSpeakers: int | None = Form(None),
+            file: UploadFile = File(...),
         ):
             """Upload audio file and queue for transcription.
 
@@ -251,15 +250,20 @@ class APIServer(LoggerMixin):
                     return
 
                 job = TranscriptionJob.model_validate_json(first.value)
-                self.logger.info("websocket_status_initial", job_id=job_id, status=job.status.value)
+                self.logger.info(
+                    "websocket_status_initial", job_id=job_id, status=job.status.value
+                )
                 await websocket.send_json(to_status_response(job).model_dump())
                 if job.status in final_statuses:
-                    self.logger.info("exit_websocket", job_id=job_id, status=job.status.value)
+                    self.logger.info(
+                        "exit_websocket", job_id=job_id, status=job.status.value
+                    )
                     await websocket.close(code=1000)
                     return
 
                 async def pump():
                     import nats.errors
+
                     while True:
                         try:
                             entry = await watcher.updates(timeout=30)
@@ -270,19 +274,32 @@ class APIServer(LoggerMixin):
                         if entry.operation in ("DEL", "PURGE"):
                             return  # job was deleted
                         j = TranscriptionJob.model_validate_json(entry.value)
-                        self.logger.info("websocket_status_update", job_id=job_id, status=j.status.value)
+                        self.logger.info(
+                            "websocket_status_update",
+                            job_id=job_id,
+                            status=j.status.value,
+                        )
                         await websocket.send_json(to_status_response(j).model_dump())
                         if j.status in final_statuses:
-                            self.logger.info("exit_websocket", job_id=job_id, status=j.status.value)
+                            self.logger.info(
+                                "exit_websocket", job_id=job_id, status=j.status.value
+                            )
                             return
 
                 async def watch_client():
                     while True:
-                        text = await websocket.receive_text()  # raises WebSocketDisconnect
+                        text = (
+                            await websocket.receive_text()
+                        )  # raises WebSocketDisconnect
                         self.logger.info("websocket_status_client_message", text=text)
 
-                tasks = [asyncio.create_task(pump()), asyncio.create_task(watch_client())]
-                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                tasks = [
+                    asyncio.create_task(pump()),
+                    asyncio.create_task(watch_client()),
+                ]
+                done, pending = await asyncio.wait(
+                    tasks, return_when=asyncio.FIRST_COMPLETED
+                )
                 for t in pending:
                     t.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
@@ -295,7 +312,9 @@ class APIServer(LoggerMixin):
             except WebSocketDisconnect:
                 self.logger.info("websocket_status_disconnected", job_id=job_id)
             except Exception as e:
-                self.logger.error("websocket_status_failed", job_id=job_id, error=str(e))
+                self.logger.error(
+                    "websocket_status_failed", job_id=job_id, error=str(e)
+                )
                 try:
                     await websocket.close(code=1011)
                 except Exception:
@@ -305,7 +324,9 @@ class APIServer(LoggerMixin):
                     try:
                         await watcher.stop()
                     except Exception as e:
-                        self.logger.error("failed_to_stop_watcher", job_id=job_id, error=str(e))
+                        self.logger.error(
+                            "failed_to_stop_watcher", job_id=job_id, error=str(e)
+                        )
 
         # async def websocket_status(websocket: WebSocket):
         #     if not self.nats:

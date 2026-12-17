@@ -7,10 +7,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-
+from common.config import JobSettings
 from common.exceptions import FileTooLargeError, UnsupportedFormatError
 from common.file_handler import FileHandler
-from common.config import JobSettings
 
 
 @pytest.fixture

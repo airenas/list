@@ -4,14 +4,13 @@ import sys
 from abc import ABC, abstractmethod
 
 import torch
+from common.exceptions import JobProcessingError
+from common.logging_config import LoggerMixin
 
 ### DO NOT IMPORT SILERO. It sets torch.get_num_threads() to 1!!!!!!!!!!!!!!!
 # from silero_vad import get_speech_timestamps, load_silero_vad
 from zipformer_lt import ZipformerLT, load_audio
-from zipformer_lt.asr import _make_transcription, Transcription
-
-from common.exceptions import JobProcessingError
-from common.logging_config import LoggerMixin
+from zipformer_lt.asr import Transcription, _make_transcription
 
 SAMPLE_RATE = 16000
 MAX_SECONDS = 30
@@ -27,7 +26,7 @@ class VADWrapper(LoggerMixin):
         tc = torch.get_num_threads()
         self.logger.info("Initializing VADWrapper", num_threads=tc)
         try:
-            from silero_vad import load_silero_vad, get_speech_timestamps
+            from silero_vad import get_speech_timestamps, load_silero_vad
 
             self._vad = load_silero_vad(onnx=True)
             self._get_speech_timestamps = get_speech_timestamps
@@ -61,7 +60,6 @@ class TranscriberBase(ABC, LoggerMixin):
         Raises:
             JobProcessingError: If transcription fails
         """
-        pass
 
 
 class ZipformerSSLTranscriber(TranscriberBase):
