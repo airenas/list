@@ -151,14 +151,15 @@ class APIServer(LoggerMixin):
 
                 # Stream file directly to upload directory (no memory overhead)
                 # FileHandler will check size and format while streaming
-                _ = await self.nats.save_file(
-                    file=file,
+                tr_file_name=f"audio{ext}"
+                _ = await self.nats.save_audio_file(
+                    file=file.file,
                     job_id=job_id,
-                    filename=filename,
+                    filename=tr_file_name,
                 )
 
                 # Create params dict for the job
-                params = {}
+                params = {"original_file": filename}
                 if recognizer:
                     params["recognizer"] = recognizer
                 if numberOfSpeakers:
@@ -167,7 +168,7 @@ class APIServer(LoggerMixin):
                 # Enqueue transcribe job with the same job_id
                 await self.nats.start_job(
                     job_id=job_id,
-                    file_name=str(filename),
+                    file_name=tr_file_name,
                     params=params,
                 )
 

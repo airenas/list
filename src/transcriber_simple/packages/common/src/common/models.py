@@ -5,6 +5,7 @@ from enum import Enum
 
 from pydantic import BaseModel, Field, field_validator
 
+AUDIO_16k_NAME = "audio.16k.wav"
 
 class Results(str, Enum):
     """Results enumeration."""
@@ -32,14 +33,16 @@ class QueueName(str, Enum):
     """Job queue enumeration."""
 
     START = "jobs.start"
+    CONVERT = "jobs.convert"
     DIARIZE = "jobs.diarize"
     TRANSCRIBE = "jobs.transcribe"
     RESULT_MAKE = "jobs.result_make"
 
+
     @classmethod
     def all(cls) -> list[str]:
         """Return all queue names."""
-        res = [cls.TRANSCRIBE, cls.START, cls.DIARIZE, cls.RESULT_MAKE]
+        res = [cls.TRANSCRIBE, cls.START, cls.DIARIZE, cls.RESULT_MAKE, cls.CONVERT]
         return [v.value for v in res]
 
 

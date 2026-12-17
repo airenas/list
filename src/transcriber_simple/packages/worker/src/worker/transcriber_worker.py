@@ -2,14 +2,11 @@
 
 import asyncio
 import json
-from pathlib import Path
 
-import av
 import soundfile as sf
 
-from common.exceptions import JobProcessingError
 from common.logging_config import get_logger
-from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob
+from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob, AUDIO_16k_NAME
 from common.nats_queue import NatsQueue
 from worker.base_worker import BaseWorker
 from worker.config import Settings
@@ -69,60 +66,36 @@ class TranscriberWorker(BaseWorker):
         Raises:
             Exception: If processing fails (will be caught by RQ)
         """
-        await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 20)
+        await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 30)
 
-        async with self.nats.temp_audio(job.id, job.file) as audio_path:
+        async with self.nats.temp_audio(job.id, AUDIO_16k_NAME) as audio_path:
             # file exists only inside this block
-            await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 30)
+            await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 35)
             await self._transcribe(str(audio_path), job)
         logger.info("transcription_job_completed", job_id=job.id)
         return {"id": job.id}
 
     async def _transcribe(self, file_path: str, job: TranscriptionJob) -> dict:
         """Run transcription in a separate thread."""
-        job_id = job.id
-        try:
-            logger.info("transcribing_audio_file", job_id=job_id, file_path=file_path)
-            # Get audio file path
-            ext = Path(file_path).suffix.lower()
-            if ext not in [".wav", ".mp3"]:
-                wanted = file_path + ".wav"
-                logger.info(
-                    "converting_audio_file", job_id=job.id, from_ext=ext, to_ext=".wav"
-                )
-                await asyncio.to_thread(convert, file_path, wanted)
-                file_path = wanted
+        logger.info("transcribing_audio_file", job_id=job.id, file_path=file_path)
+        # Get audio file path
+        # Perform transcription
+        logger.info("starting_transcription", job_id=job.id)
+        result = await asyncio.to_thread(self.transcriber.transcribe, file_path)
+        await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 70)
 
-            await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 50)
-            logger.info("loading_audio_file", job_id=job_id, file_path=file_path)
+        duration = get_duration(file_path)
 
-            # Perform transcription
-            logger.info("starting_transcription", job_id=job_id)
-            result = await asyncio.to_thread(self.transcriber.transcribe, file_path)
-            await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 80)
-            await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 90)
+        await self.nats.save_result_file(
+            json.dumps(result), job.id, Results.TRANSCRIPTION_JSON
+        )
+        await self.nats.save_result_file(
+            str(duration), job.id, Results.DURATION_TXT
+        )
 
-            duration = get_duration(file_path)
+        await self.nats.publish(QueueName.RESULT_MAKE, job.id)
 
-            await self.nats.save_result_file(
-                json.dumps(result), job_id, Results.TRANSCRIPTION_JSON
-            )
-            await self.nats.save_result_file(
-                str(duration), job_id, Results.DURATION_TXT
-            )
-
-            await self.nats.publish(QueueName.RESULT_MAKE, job.id)
-
-            return {
-                "job_id": job_id,
-            }
-
-        except JobProcessingError as e:
-            await self._set_job_error(job_id, e)
-            raise
-        except Exception as e:
-            await self._set_job_error(job_id, e)
-            raise JobProcessingError(job_id, str(e))
+        return {}
 
 
 def get_duration(file_path):
@@ -133,40 +106,3 @@ def get_duration(file_path):
     except Exception as e:
         logger.error("error_getting_duration", file_path=file_path, error=str(e))
         return None
-
-
-def convert(
-        src: str,
-        dst: str,
-        sr: int = 16000,
-        codec: str = "pcm_s16le",
-        layout: str = "mono",
-        bit_rate: int | None = None,
-) -> None:
-    with av.open(src) as inp, av.open(
-            dst, "w"
-    ) as out:  # output format comes from the extension
-        out_stream = out.add_stream(codec, rate=sr, layout=layout)
-        if bit_rate:
-            out_stream.bit_rate = bit_rate
-
-        # the resampler converts to exactly what the encoder wants
-        resampler = av.AudioResampler(
-            format=out_stream.format.name,
-            layout=layout,
-            rate=sr,
-            frame_size=out_stream.frame_size
-                       or 0,  # lossy codecs need fixed frame sizes
-        )
-
-        def encode(frames):
-            for f in frames:
-                for packet_ in out_stream.encode(f):
-                    out.mux(packet_)
-
-        for frame in inp.decode(audio=0):
-            frame.pts = None  # let the resampler/encoder assign timestamps
-            encode(resampler.resample(frame))
-        encode(resampler.resample(None))  # flush the resampler
-        for packet_ in out_stream.encode(None):  # flush the encoder
-            out.mux(packet_)

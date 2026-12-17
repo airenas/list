@@ -49,7 +49,8 @@ class BaseWorker(LoggerMixin, ABC):
     async def run(self, stop: asyncio.Event) -> None:
         """Fetch one job at a time until `stop` is set."""
         sub = await self.nats.pull_subscribe(
-            stream=self.stream(), queue=self.queue(), durable=self.name
+            stream=self.stream(), queue=self.queue(), durable=self.name,
+            max_deliver=self.settings.worker.max_redeliver
         )
         self.logger.info("started", durable=self.name)
 
@@ -77,10 +78,14 @@ class BaseWorker(LoggerMixin, ABC):
 
         self.logger.info("stopped", durable=self.name)
 
-    async def _set_job_error(self, job_id: str, e: Exception):
+    async def _set_job_error(self, job_id: str, e: Exception | None):
         """Set job status to SERVICE_ERROR in NATS."""
-        self.logger.error("job_processing_error", job_id=job_id, error=str(e))
-        await self.nats.set_job_error(job_id, str(e))
+
+        if e is not None:
+            err_str = str(e)
+        else:
+            err_str = await self.nats.get_tmp_error(job_id)
+        await self.nats.set_job_error(job_id, err_str)
 
     async def _set_job_status(
             self, job_id: str, status: JobStatus, progress: int | None = None
@@ -107,9 +112,7 @@ class BaseWorker(LoggerMixin, ABC):
             self.logger.error(
                 "job_exceeded_max_attempts", job_id=job_id, attempt=attempt
             )
-            await self._set_job_error(
-                job_id, Exception("Exceeded max redeliver attempts")
-            )
+            await self._set_job_error(job_id, None)
             await msg.ack()  # remove it from the queue for good
             return
         keeper = asyncio.create_task(self._keep_alive(msg, job_id, ACK_WAIT / 3))
@@ -137,6 +140,7 @@ class BaseWorker(LoggerMixin, ABC):
                     finally:
                         await msg.ack()  # remove it from the queue for good
                 else:
+                    await self._set_tmp_error(job_id, e)
                     await msg.nak(delay=self.settings.worker.retry_delay)
         finally:
             keeper.cancel()
@@ -144,3 +148,6 @@ class BaseWorker(LoggerMixin, ABC):
     @abstractmethod
     async def _process(self, job: TranscriptionJob) -> dict:
         pass
+
+    async def _set_tmp_error(self, job_id: str, e: Exception):
+        await self.nats.set_tmp_error(job_id, str(e))

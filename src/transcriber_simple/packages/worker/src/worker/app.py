@@ -10,6 +10,7 @@ from common.nats_queue import NatsQueue
 from worker import TranscriberWorker
 from worker.base_worker import BaseWorker
 from worker.config import Settings, WorkerName
+from worker.convert_worker import ConvertWorker
 from worker.diarization_worker import DiarizationWorker
 from worker.result_make_worker import ResultMakeWorker
 from worker.start_worker import StartWorker
@@ -21,6 +22,7 @@ WORKERS: dict[WorkerName, type[BaseWorker]] = {
     WorkerName.TRANSCRIBER: TranscriberWorker,
     WorkerName.DIARIZE: DiarizationWorker,
     WorkerName.RESULT_MAKE: ResultMakeWorker,
+    WorkerName.CONVERT: ConvertWorker,
 }
 
 

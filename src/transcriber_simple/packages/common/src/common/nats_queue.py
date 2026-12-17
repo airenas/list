@@ -5,6 +5,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from nats.js.api import (
     ConsumerConfig,
@@ -15,7 +16,7 @@ from nats.js.api import (
     StorageType,
     StreamConfig,
 )
-from nats.js.errors import BucketNotFoundError, ObjectNotFoundError
+from nats.js.errors import BucketNotFoundError, ObjectNotFoundError, NotFoundError
 from nats.js.kv import KeyValue
 from nats.js.object_store import ObjectStore
 
@@ -26,8 +27,6 @@ from common.models import ErrorCode, JobStatus, QueueName, StreamName, Transcrip
 
 NATS_CONNECT_TIMEOUT = 5
 ACK_WAIT = 90  # seconds to wait for ack before redelivery
-MAX_DELIVER = 3  # max redelivery attempts before moving to DLQ
-
 
 class NatsQueue(LoggerMixin):
     """Handles file operations and validation."""
@@ -71,23 +70,25 @@ class NatsQueue(LoggerMixin):
             self.audio_store = await self._init_store(
                 bucket=self.settings.audio_bucket, ttl=self.settings.ttl
             )
+            self.logger.info("init", bucket=self.settings.audio_bucket)
             self.results_store = await self._init_store(
                 bucket=self.settings.results_bucket, ttl=self.settings.ttl
             )
+            self.logger.info("init", bucket=self.settings.results_bucket)
             self.jobs_kv = await self._init_kv(
                 bucket=self.settings.jobs_bucket, ttl=self.settings.ttl
             )
-            await self.js.add_stream(
+            await self.ensure_stream(
                 StreamConfig(
                     name=StreamName.JOBS.value,
                     subjects=QueueName.all(),
                     retention=RetentionPolicy.WORK_QUEUE,
                     storage=StorageType.FILE,
-                    max_age=24 * 3600,
+                    max_age=1 * 24 * 3600,
                 )
             )
             ## register to make sure we get advisories about max redeliveries, etc
-            await self.js.add_stream(
+            await self.ensure_stream(
                 StreamConfig(
                     name=StreamName.ADVISORIES.value,
                     subjects=["$JS.EVENT.ADVISORY.>"],
@@ -96,14 +97,22 @@ class NatsQueue(LoggerMixin):
                     max_age=7 * 24 * 3600,
                 )
             )
-            self.logger.info("init", bucket=self.settings.audio_bucket)
-            self.logger.info("init", bucket=self.settings.results_bucket)
             started = True
             return self
         finally:
             if not started:
                 await self.nats.close()
                 self.nats = None
+
+    async def ensure_stream(self, cfg: StreamConfig) -> None:
+        try:
+            await self.js.stream_info(cfg.name)
+        except NotFoundError:
+            await self.js.add_stream(cfg)
+            self.logger.info("stream_created", subjects=cfg.subjects)
+        else:
+            info = await self.js.update_stream(cfg)
+            self.logger.info("stream_updated", subjects=info.config.subjects)
 
     async def close(self) -> None:
         """Close NATS connection."""
@@ -143,7 +152,7 @@ class NatsQueue(LoggerMixin):
                 ),
             )
 
-    async def save_file(self, file: "UploadFile", job_id: str, filename: str) -> str:
+    async def save_audio_file(self, file: Any, job_id: str, filename: str) -> str:
         """Validate and save uploaded file.
 
         Args:
@@ -154,9 +163,10 @@ class NatsQueue(LoggerMixin):
         Returns:
             Saved file path
         """
+        key = audio_key(job_id, filename)
         info = await self.audio_store.put(
-            job_id,
-            file.file,
+            key,
+            file,
             meta=ObjectMeta(name=job_id, description=filename),
         )
         self.logger.info(
@@ -237,12 +247,12 @@ class NatsQueue(LoggerMixin):
             )
             raise
 
-    async def pull_subscribe(self, stream: StreamName, queue: QueueName, durable: str):
+    async def pull_subscribe(self, stream: StreamName, queue: QueueName, durable: str, max_deliver: int = 3):
         return await self.js.pull_subscribe(
             queue.value,  # subject
             durable=durable,
             stream=stream.value,
-            config=ConsumerConfig(ack_wait=ACK_WAIT, max_deliver=MAX_DELIVER),
+            config=ConsumerConfig(ack_wait=ACK_WAIT, max_deliver=max_deliver),
         )
 
     async def get_job(self, job_id: str) -> TranscriptionJob | None:
@@ -380,7 +390,7 @@ class NatsQueue(LoggerMixin):
         with tempfile.TemporaryDirectory(prefix=f"job-{job_id}-") as tmp_dir:
             path = Path(tmp_dir) / filename
             with path.open("wb") as f:
-                await self.audio_store.get(job_id, writeinto=f)
+                await self.audio_store.get(audio_key(job_id, filename), writeinto=f)
             yield path
 
     async def publish(self, queue: QueueName, id_: str, payload: dict | None = None):
@@ -406,6 +416,19 @@ class NatsQueue(LoggerMixin):
         except ObjectNotFoundError:
             return False
 
+    async def set_tmp_error(self, job_id, param):
+        key = f"{job_id}/tmp_error"
+        await self.jobs_kv.put(key, str(param).encode())
+
+    async def get_tmp_error(self, job_id):
+        key = f"{job_id}/tmp_error"
+        value = await self.jobs_kv.get(key)
+        return value.value.decode() if value else None
+
 
 def result_key(job_id: str, result: Results) -> str:
     return f"{job_id}/{result.value}"
+
+
+def audio_key(job_id: str, name: str) -> str:
+    return f"{job_id}/{name}"

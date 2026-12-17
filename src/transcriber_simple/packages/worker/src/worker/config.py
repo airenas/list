@@ -11,6 +11,7 @@ class WorkerName(str, Enum):
     """Job queue enumeration."""
 
     START = "start-worker"
+    CONVERT = "convert-worker"
     TRANSCRIBER = "transcriber-worker"
     DIARIZE = "diarization-worker"
     RESULT_MAKE = "result-make-worker"
@@ -28,7 +29,7 @@ class WorkerSettings(BaseSettings):
     )
     retry_delay: int = Field(default=15, description="Retry delay in seconds for NATS")
     enabled: list[WorkerName] = Field(
-        default=[WorkerName.START, WorkerName.TRANSCRIBER, WorkerName.DIARIZE, WorkerName.RESULT_MAKE],
+        default=[WorkerName.START, WorkerName.TRANSCRIBER, WorkerName.DIARIZE, WorkerName.RESULT_MAKE, WorkerName.CONVERT],
         description="List of enabled workers",
     )
 

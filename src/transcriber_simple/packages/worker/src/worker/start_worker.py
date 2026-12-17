@@ -40,13 +40,12 @@ class StartWorker(BaseWorker):
     async def _process(self, job: TranscriptionJob) -> dict:
         """
         Process a transcription job.
-        1. sends two parallel messages to transcriber and diarizator
+        1. sends a message to the convert worker
         Args:
             job: TranscriptionJob object containing job details
         """
         logger.info("processing_job", job_id=job.id)
         await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 15)
 
-        await self.nats.publish(QueueName.DIARIZE, job.id)
-        await self.nats.publish(QueueName.TRANSCRIBE, job.id)
+        await self.nats.publish(QueueName.CONVERT, job.id)
         return {}
