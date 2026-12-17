@@ -26,11 +26,16 @@ class JobStatus(str, Enum):
     SERVICE_ERROR = "SERVICE_ERROR"
 
 
-class JobQueue(str, Enum):
+class QueueName(str, Enum):
     """Job queue enumeration."""
 
     START = "jobs.start"
     # CLEAN = "jobs.clean"
+
+
+class StreamName(str, Enum):
+    JOBS = "JOBS"
+    ADVISORIES = "ADVISORIES"
 
 
 class ErrorCode(str, Enum):

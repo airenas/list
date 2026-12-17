@@ -9,8 +9,8 @@ from zipformer_lt.asr import Transcription
 
 from common.exceptions import JobProcessingError
 from common.logging_config import get_logger, LoggerMixin
-from common.models import JobStatus, Results, JobQueue, TranscriptionJob
-from common.nats_queue import NatsQueue
+from common.models import JobStatus, Results, TranscriptionJob, StreamName, QueueName
+from common.nats_queue import NatsQueue, ACK_WAIT
 from worker.config import Settings
 from worker.transcriber import ZipformerSSLTranscriber
 
@@ -82,7 +82,7 @@ class TranscriberWorker(LoggerMixin):
         self.settings = settings
         self.nats = nats_
         self.transcriber: ZipformerSSLTranscriber | None = None
-        self.name = "transcriber_worker"
+        self.name = "transcriber-worker"
 
     async def load_models(self):
         """Load the transcription model."""
@@ -93,28 +93,31 @@ class TranscriberWorker(LoggerMixin):
     async def run(self, stop: asyncio.Event) -> None:
         """Fetch one job at a time until `stop` is set."""
         sub = await self.nats.pull_subscribe(
-            JobQueue.START, "transcriber"
+            stream=StreamName.JOBS, queue=QueueName.START, durable=self.name
         )
         self.logger.info("transcriber_started", durable=self.name)
 
-        err_count = 0
-        while not stop.is_set():
-            try:
-                msgs = await sub.fetch(1, timeout=2)
-                err_count = 0
-            except nats.errors.TimeoutError:
-                continue  # no job, check the stop flag again
-            except Exception as e:
-                self.logger.error("fetch_failed", error=str(e))
-                await asyncio.sleep(1)  # avoid a hot loop while NATS reconnects
-                err_count += 1
-                if err_count > 20:
-                    self.logger.error("too_many_fetch_errors", error=str(e))
-                    break
-                continue
+        try:
+            err_count = 0
+            while not stop.is_set():
+                try:
+                    msgs = await sub.fetch(1, timeout=2)
+                    err_count = 0
+                except nats.errors.TimeoutError:
+                    continue  # no job, check the stop flag again
+                except Exception as e:
+                    self.logger.error("fetch_failed", error=str(e))
+                    await asyncio.sleep(1)  # avoid a hot loop while NATS reconnects
+                    err_count += 1
+                    if err_count > 20:
+                        self.logger.error("too_many_fetch_errors", error=str(e))
+                        break
+                    continue
 
-            for msg in msgs:
-                await self._handle(msg)
+                for msg in msgs:
+                    await self._handle(msg)
+        finally:
+            await sub.unsubscribe()
 
         self.logger.info("transcriber_stopped")
 
@@ -128,6 +131,16 @@ class TranscriberWorker(LoggerMixin):
         self.logger.info("job_status_update", job_id=job_id, status=status)
         await self.nats.set_job_status(job_id, status, progress)
 
+    async def _keep_alive(self, msg, job_id: str, interval: float) -> None:
+        """Tell the server the job is still running."""
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                await msg.in_progress()
+                self.logger.info("job_in_progress", job_id=job_id)
+            except Exception as e:
+                self.logger.warning("in_progress_failed", job_id=job_id, error=str(e))
+
     async def _handle(self, msg) -> None:
         job_id = msg.data.decode()
         attempt = msg.metadata.num_delivered  # 1, 2, 3 ...
@@ -137,23 +150,27 @@ class TranscriberWorker(LoggerMixin):
             await self._set_job_error(job_id, Exception("Exceeded max redeliver attempts"))
             await msg.ack()  # remove it from the queue for good
             return
+        keeper = asyncio.create_task(self._keep_alive(msg, job_id, ACK_WAIT / 3))
         try:
-            job = await self.nats.get_job(job_id)
-            if not job:
-                self.logger.error("job_not_found", job_id=job_id)
-                msg.ack()
-                return
-            await self._process(job)
-            await msg.ack()
-        except Exception as e:
-            self.logger.error("job_failed", job_id=job_id, attempt=attempt, error=str(e), exc_info=True)
-            if attempt >= self.settings.worker.max_redeliver:
-                try:
-                    await self._set_job_error(job_id, e)
-                finally:
-                    await msg.ack()  # remove it from the queue for good
-            else:
-                await msg.nak(delay=self.settings.worker.retry_delay)
+            try:
+                job = await self.nats.get_job(job_id)
+                if not job:
+                    self.logger.error("job_not_found", job_id=job_id)
+                    msg.ack()
+                    return
+                await self._process(job)
+                await msg.ack()
+            except Exception as e:
+                self.logger.error("job_failed", job_id=job_id, attempt=attempt, error=str(e), exc_info=True)
+                if attempt >= self.settings.worker.max_redeliver:
+                    try:
+                        await self._set_job_error(job_id, e)
+                    finally:
+                        await msg.ack()  # remove it from the queue for good
+                else:
+                    await msg.nak(delay=self.settings.worker.retry_delay)
+        finally:
+            keeper.cancel()
 
     async def _process(self, job: TranscriptionJob) -> dict:
         """Process a transcription job from the queue.
@@ -220,6 +237,7 @@ class TranscriberWorker(LoggerMixin):
 
             await self.nats.save_result_file(text, job_id, Results.RESULT_FINAL_TXT.value)
             await self.nats.save_result_file(lattice_result, job_id, Results.LATTICE_RESULT.value)
+
             job = await self.nats.get_job(job_id)  # refresh job from NATS
             job.status = JobStatus.COMPLETED
             job.text = text[:500] if text else None

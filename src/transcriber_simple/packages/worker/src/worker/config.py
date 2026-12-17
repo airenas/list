@@ -13,7 +13,7 @@ class WorkerSettings(BaseSettings):
     log_level: str = Field(default="info", description="Logging level")
     workers: int = Field(default=2, description="Number of worker processes")
     torch_threads: int = Field(default=6, description="Number of threads for Torch")
-    max_redeliver: int = Field(default=3, description="Max redelivery attempts for NATS")
+    max_redeliver: int = Field(default=4, description="Max redelivery attempts for NATS")
     retry_delay: int = Field(default=15, description="Retry delay in seconds for NATS")
 
     @field_validator("log_level")

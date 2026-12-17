@@ -15,11 +15,10 @@ from nats.js.object_store import ObjectStore
 from common.config import NatsSettings
 from common.exceptions import JobNotFoundError
 from common.logging_config import LoggerMixin
-from common.models import TranscriptionJob, JobStatus, JobQueue, ErrorCode
+from common.models import TranscriptionJob, JobStatus, ErrorCode, StreamName, QueueName
 
 NATS_CONNECT_TIMEOUT = 5
-JOBS_NAME = "JOBS"
-ACK_WAIT = 30  # seconds to wait for ack before redelivery
+ACK_WAIT = 90  # seconds to wait for ack before redelivery
 MAX_DELIVER = 3  # max redelivery attempts before moving to DLQ
 
 
@@ -66,11 +65,21 @@ class NatsQueue(LoggerMixin):
             self.jobs_kv = await self._init_kv(bucket=self.settings.jobs_bucket, ttl=self.settings.ttl)
             await self.js.add_stream(
                 StreamConfig(
-                    name=JOBS_NAME,
-                    subjects=[JobQueue.START.value],
+                    name=StreamName.JOBS.value,
+                    subjects=[QueueName.START.value],
                     retention=RetentionPolicy.WORK_QUEUE,
                     storage=StorageType.FILE,
                     max_age=24 * 3600,
+                )
+            )
+            ## register to make sure we get advisories about max redeliveries, etc
+            await self.js.add_stream(
+                StreamConfig(
+                    name=StreamName.ADVISORIES.value,
+                    subjects=['$JS.EVENT.ADVISORY.>'],
+                    retention=RetentionPolicy.LIMITS,
+                    storage=StorageType.FILE,
+                    max_age=7 * 24 * 3600,
                 )
             )
             self.logger.info("init", bucket=self.settings.audio_bucket)
@@ -156,14 +165,15 @@ class NatsQueue(LoggerMixin):
         Returns:
             Saved file path
         """
+        name = f"{job_id}/{filename}"
         info = await self.results_store.put(
-            job_id,
-            data = txt.encode(),
+            name,
+            data=txt.encode(),
             meta=ObjectMeta(name=job_id, description=filename),
         )
         self.logger.info(
             "file_saved_to_nats",
-            job_id=job_id,
+            job_id=name,
             filename=filename,
             size=info.size,
             bucket=self.settings.results_bucket,
@@ -206,7 +216,7 @@ class NatsQueue(LoggerMixin):
             await self.jobs_kv.put(job_id, job_data.model_dump_json().encode())
 
             await self.js.publish(
-                JobQueue.START.value,
+                QueueName.START.value,
                 job_id.encode(),
                 headers={"Id": job_id},
             )
@@ -217,11 +227,11 @@ class NatsQueue(LoggerMixin):
             )
             raise
 
-    async def pull_subscribe(self, queue: JobQueue, durable: str):
+    async def pull_subscribe(self, stream: StreamName, queue: QueueName, durable: str):
         return await self.js.pull_subscribe(
             queue.value,  # subject
             durable=durable,
-            stream=JOBS_NAME,
+            stream=stream.value,
             config=ConsumerConfig(ack_wait=ACK_WAIT, max_deliver=MAX_DELIVER),
         )
 
@@ -345,4 +355,3 @@ class NatsQueue(LoggerMixin):
             with path.open("wb") as f:
                 await self.audio_store.get(job_id, writeinto=f)
             yield path
-
