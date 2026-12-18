@@ -94,7 +94,7 @@ class DiarizationWorker(BaseWorker):
         await self.nats.publish(QueueName.RESULT_MAKE, job.id)
         return {}
 
-    async def _diarize(self, audio_path: str, number_of_speakers: int | None):
+    def _diarize(self, audio_path: str, number_of_speakers: int | None):
         """Diarizes the audio file and saves the result.
 
         Args:
