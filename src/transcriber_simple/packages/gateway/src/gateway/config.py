@@ -1,8 +1,9 @@
 """Configuration management with validation."""
 
-from common.config import JobSettings, NatsSettings
 from pydantic import ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings
+
+from common.config import NatsSettings
 
 
 class ServerSettings(BaseSettings):
@@ -13,8 +14,14 @@ class ServerSettings(BaseSettings):
     path_prefix: str = Field(default="/tr01", description="API path prefix")
     reload: bool = Field(default=False, description="Enable auto-reload")
     workers: int = Field(default=2, description="Number of worker processes")
-    upload_dir: str = Field(default="./uploads", description="Upload directory")
     log_level: str = Field(default="info", description="Logging level")
+    max_file_size: int = Field(
+        default=100000000, description="Max file size in bytes (100MB)"
+    )
+    allowed_extensions: set[str] = Field(
+        default={".wav", ".mp3", ".m4a", ".ogg", ".wma", ".webm", ".flac", ".aac", ".opus", ".mp4"},
+        description="Allowed audio file extensions",
+    )
 
     @field_validator("log_level")
     @classmethod
@@ -32,5 +39,4 @@ class Settings(BaseSettings):
     """Application settings."""
 
     server: ServerSettings = Field(default_factory=ServerSettings)
-    job: JobSettings = Field(default_factory=JobSettings)
     nats: NatsSettings = Field(default_factory=NatsSettings)

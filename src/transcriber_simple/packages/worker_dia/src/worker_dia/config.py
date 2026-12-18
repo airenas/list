@@ -1,12 +1,9 @@
 """Configuration management with validation."""
-from enum import Enum
 
-from pydantic import ConfigDict, Field, field_validator
-from pydantic_settings import BaseSettings
+from pydantic import Field
 
-from common.config import JobSettings, NatsSettings
-from common.worker.config import WorkerSettings
 import common.worker as common_worker
+from common.worker.config import WorkerSettings
 
 
 class Settings(common_worker.config.Settings):

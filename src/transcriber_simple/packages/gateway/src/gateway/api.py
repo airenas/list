@@ -134,7 +134,7 @@ class APIServer(LoggerMixin):
             try:
                 filename = Path(file.filename or "audio").name
                 ext = Path(filename).suffix.lower()
-                if not ext or ext not in self.settings.job.allowed_extensions:
+                if not ext or ext not in self.settings.server.allowed_extensions:
                     raise UnsupportedFormatError(ext)
                 size = file.size
                 if size is None:
@@ -143,7 +143,7 @@ class APIServer(LoggerMixin):
                     file.file.seek(0)
                 if size == 0:
                     raise HTTPException(status_code=400, detail="Empty file")
-                if size > self.settings.job.max_file_size:
+                if size > self.settings.server.max_file_size:
                     raise HTTPException(status_code=400, detail="File too large")
 
                 # Generate job ID first

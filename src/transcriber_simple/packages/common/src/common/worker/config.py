@@ -4,7 +4,7 @@ from enum import Enum
 from pydantic import ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings
 
-from common.config import JobSettings, NatsSettings
+from common.config import NatsSettings
 
 
 class WorkerName(str, Enum):
@@ -43,5 +43,4 @@ class WorkerSettings(BaseSettings):
 
 class Settings(BaseSettings):
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
-    job: JobSettings = Field(default_factory=JobSettings)
     nats: NatsSettings = Field(default_factory=NatsSettings)
