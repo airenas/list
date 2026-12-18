@@ -24,6 +24,13 @@ class Results(str, Enum):
     DURATION_TXT = "duration.txt"
 
 
+class KVKeys(str, Enum):
+    """Key-Value store keys enumeration."""
+
+    JOB = "job"
+    RESULT_READY = "result-ready"
+
+
 class JobStatus(str, Enum):
     """Job status enumeration."""
 

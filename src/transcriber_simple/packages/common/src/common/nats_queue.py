@@ -16,17 +16,30 @@ from nats.js.api import (
     StorageType,
     StreamConfig,
 )
-from nats.js.errors import BucketNotFoundError, ObjectNotFoundError, NotFoundError
+from nats.js.errors import BucketNotFoundError, ObjectNotFoundError, NotFoundError, NoKeysError
 from nats.js.kv import KeyValue
 from nats.js.object_store import ObjectStore
 
 from common.config import NatsSettings
 from common.exceptions import JobNotFoundError
 from common.logging_config import LoggerMixin
-from common.models import ErrorCode, JobStatus, QueueName, StreamName, TranscriptionJob, Results
+from common.models import ErrorCode, JobStatus, QueueName, StreamName, TranscriptionJob, Results, AUDIO_16k_NAME, KVKeys
 
 NATS_CONNECT_TIMEOUT = 5
 ACK_WAIT = 90  # seconds to wait for ack before redelivery
+
+
+def job_key(job_id):
+    """Generate a key for storing job data in NATS KV.
+
+    Args:
+        job_id: Job ID
+
+    Returns:
+        Key string
+    """
+    return f"{job_id}/{KVKeys.JOB}"
+
 
 class NatsQueue(LoggerMixin):
     """Handles file operations and validation."""
@@ -233,7 +246,7 @@ class NatsQueue(LoggerMixin):
                 retry_count=0,
             )
 
-            await self.jobs_kv.put(job_id, job_data.model_dump_json().encode())
+            await self.jobs_kv.put(job_key(job_id), job_data.model_dump_json().encode())
 
             await self.js.publish(
                 QueueName.START.value,
@@ -265,7 +278,7 @@ class NatsQueue(LoggerMixin):
             TranscriptionJob or None if not found
         """
         try:
-            entry = await self.jobs_kv.get(job_id)
+            entry = await self.jobs_kv.get(job_key(job_id))
             if not entry or not entry.value:
                 return None
             job_json = entry.value.decode()
@@ -292,36 +305,52 @@ class NatsQueue(LoggerMixin):
             return res.decode()
         return None
 
-    async def ping(self):
-        """Ping NATS server to check connection."""
+    async def connected(self) -> bool:
         if self.nats:
-            await self.nats.ping()
+            return self.nats.is_connected
+        return False
+
 
     async def watch_job(self, job_id: str):
         # default include_history=False: first the latest value, then live updates
-        return await self.jobs_kv.watch(job_id, ignore_deletes=False)
+        return await self.jobs_kv.watch(job_key(job_id), ignore_deletes=False)
 
-    async def delete(self, job_id):
-        """Delete job from NATS KV and object store.
+    async def _delete_quiet(self, store: ObjectStore, name: str) -> None:
+        try:
+            await store.delete(name)
+            self.logger.info("deleted_object_from_nats", name=name)
+        except ObjectNotFoundError:
+            pass  # already gone
 
-        Args:
-            job_id: Job ID to delete
-        """
+    async def _delete_kv_quiet(self, kv, key: str) -> None:
+        try:
+            await kv.purge(key)
+            self.logger.info("deleted_kv_from_nats", key=key)
+        except NoKeysError:  # bucket is empty
+            pass
+
+    async def delete(self, job_id: str) -> None:
         try:
             job = await self.get_job(job_id)
             if not job:
                 raise JobNotFoundError(job_id)
-            if job.available_results:
-                for name in job.available_results:
-                    await self.results_store.delete(f"{job_id}/{name}")
-            await self.audio_store.delete(job_id)
-            await self.jobs_kv.delete(job_id)
+
+            # audio
+            for f in [job.file, AUDIO_16k_NAME]:
+                await self._delete_quiet(self.audio_store, audio_key(job_id, f))
+
+            # results
+            for f in Results:
+                await self._delete_quiet(self.results_store, result_key(job_id, f))
+
+            # kv
+            for f in KVKeys:
+                await self._delete_kv_quiet(self.jobs_kv, f"{job_id}/{f.value}")
+
             self.logger.info("deleted_job_from_nats", job_id=job_id)
         except Exception as e:
-            self.logger.error(
-                "failed_to_delete_job_from_nats", job_id=job_id, error=str(e)
-            )
-            raise e
+            self.logger.error("failed_to_delete_job_from_nats", job_id=job_id, error=str(e))
+            raise
 
     async def update_job(self, job: TranscriptionJob):
         """Update job in NATS KV.
@@ -330,7 +359,7 @@ class NatsQueue(LoggerMixin):
             job: TranscriptionJob to update
         """
         try:
-            await self.jobs_kv.put(job.id, job.model_dump_json().encode())
+            await self.jobs_kv.put(job_key(job.id), job.model_dump_json().encode())
             self.logger.info("updated_job_in_nats", job_id=job.id)
         except Exception as e:
             self.logger.error(

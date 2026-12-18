@@ -40,7 +40,7 @@ class JobSettings(BaseSettings):
         default=100000000, description="Max file size in bytes (100MB)"
     )
     allowed_extensions: set[str] = Field(
-        default={".wav", ".mp3", ".m4a", ".ogg", ".wma", ".webm"},
+        default={".wav", ".mp3", ".m4a", ".ogg", ".wma", ".webm", ".flac", ".aac", ".opus", ".mp4"},
         description="Allowed audio file extensions",
     )
 

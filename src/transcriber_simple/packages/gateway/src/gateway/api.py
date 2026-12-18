@@ -593,7 +593,7 @@ class APIServer(LoggerMixin):
                 job = await self.nats.get_job(job_id)
                 if not job:
                     raise JobNotFoundError(job_id)
-                if name not in job.available_results:
+                if not job.available_results or name not in job.available_results:
                     raise HTTPException(
                         status_code=404,
                         detail=f"Result '{name}' not found for job {job_id}",
@@ -653,11 +653,6 @@ class APIServer(LoggerMixin):
                 )
 
             try:
-                # Verify job exists first
-                job = self.nats.get_job(job_id)
-                if not job:
-                    raise JobNotFoundError(job_id)
-
                 # Enqueue delete job
                 await self.nats.delete(job_id)
                 self.logger.info("deleted job queued", job_id=job_id)
@@ -678,20 +673,25 @@ class APIServer(LoggerMixin):
             tags=["health"],
             summary="Health check",
         )
-        async def health_check() -> dict:
+        async def health_check() -> JSONResponse:
             """Check service health.
 
             Returns:
                 Health status
             """
             try:
-                if self.nats:
-                    await self.nats.ping()
-                    return {"status": "healthy", "nats": "connected"}
-                return {"status": "initializing", "nats": "not_connected"}
+                if self.nats and await self.nats.connected():
+                    return JSONResponse(
+                        {"status": "healthy", "nats": "connected"}, status_code=200
+                    )
+                return JSONResponse(
+                    {"status": "initializing", "nats": "not_connected"}, status_code=200
+                )
             except Exception as e:
                 self.logger.error("health_check_failed", error=str(e))
-                return {"status": "unhealthy", "nats": "disconnected"}
+                return JSONResponse(
+                    {"status": "unhealthy", "nats": "disconnected"}, status_code=503
+                )
 
     def _setup_exception_handlers(self) -> None:
         """Setup global exception handlers."""

@@ -1,18 +1,27 @@
 """Transcriber worker that processes transcription jobs from queue."""
 
 import json
+from dataclasses import dataclass
 
 from nats.js.errors import KeyWrongLastSequenceError
 from zipformer_lt.asr import Transcription
 
 from common.exceptions import JobProcessingError
 from common.logging_config import get_logger
-from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob
+from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob, KVKeys
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
 from common.worker.config import Settings
 
 logger = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class SpeakerWord:
+    word: str
+    start: float
+    end: float
+    speaker: str  # "S0000", "S0001", ...
 
 
 class ResultMakeWorker(BaseWorker):
@@ -64,13 +73,14 @@ class ResultMakeWorker(BaseWorker):
         parts = {Results.TRANSCRIPTION_JSON, Results.DIARIZATION_RTTM}
         have = {p for p in parts if await self.nats.result_exists(job.id, p)}
         if len(have) != len(parts):
-            self.logger.info("got msg, but missing some results, waiting for the next msg.", job_id=job.id, have=have, expected=parts)
+            self.logger.info("got msg, but missing some results, waiting for the next msg.", job_id=job.id, have=have,
+                             expected=parts)
             return {}
 
         # Both messages can arrive at the same time and both see "complete".
         # An atomic creation makes sure only one of them does the merge.
         try:
-            await self.nats.jobs_kv.create(f"joined.{job.id}", b"1")
+            await self.nats.jobs_kv.create(f"{job.id}/{KVKeys.RESULT_READY}", b"1")
         except KeyWrongLastSequenceError:  # key already exists
             return {}
 
@@ -86,7 +96,9 @@ class ResultMakeWorker(BaseWorker):
             duration_str = await self.nats.get_txt(job.id, Results.DURATION_TXT)
             duration = float(duration_str) if duration_str else None
 
-            lattice_result = make_lattice(result, duration)
+            words = make_speaker_words(result, duration, speakers_str)
+
+            lattice_result = make_lattice(words)
 
             text = result.get("text", "")
 
@@ -123,33 +135,71 @@ class ResultMakeWorker(BaseWorker):
             raise JobProcessingError(job.id, str(e))
 
 
-def make_lattice(data: Transcription, duration: float | None) -> str:
-    """
-        Convert transcription data to lattice format.
-        Args:
-            data: Transcription data containing tokens and timestamps
-            duration: Duration of the audio file in seconds
+# def make_lattice(data: Transcription, duration: float | None) -> str:
+#     """
+#         Convert transcription data to lattice format.
+#         Args:
+#             data: Transcription data containing tokens and timestamps
+#             duration: Duration of the audio file in seconds
+#
+#         Returns:
+#             Lattice formatted string
+#
+#     # 1 S0000
+#     1 0 0.6 piktžolės
+#     1 0.6 0.76 ir
+#     1 0.76 1.4 nesėtos
+#     1 1.4 1.8 auga
+#     """
+#
+#     def fmt(x: float) -> str:
+#         return f"{round(x, 2):g}"
+#
+#     tokens, stamps = data.get("tokens"), data.get("timestamps")
+#     speaker = "S0000"
+#     lines = [f"# 1 {speaker}"]
+#     if tokens is None or stamps is None:
+#         return "\n".join(lines) + "\n"
+#
+#     words = []  # [text, start]
+#     for tok, ts in zip(tokens, stamps):
+#         if tok.startswith(" ") or not words:
+#             words.append([tok.strip(), ts])
+#         else:
+#             words[-1][0] += tok
+#
+#     last_end = duration if duration is not None else stamps[-1] + 0.5
+#     lines = [f"# 1 {speaker}"]
+#     for i, (w, start) in enumerate(words):
+#         end = words[i + 1][1] if i + 1 < len(words) else last_end
+#         lines.append(f"1 {fmt(start)} {fmt(end)} {w}")
+#     return "\n".join(lines) + "\n"
 
-        Returns:
-            Lattice formatted string
 
-    # 1 S0000
-    1 0 0.6 piktžolės
-    1 0.6 0.76 ir
-    1 0.76 1.4 nesėtos
-    1 1.4 1.8 auga
-    """
+def parse_rttm(text: str) -> list[tuple[float, float, str]]:
+    """Return sorted (start, end, speaker) segments."""
+    segs = []
+    for line in text.splitlines():
+        p = line.split()
+        if len(p) < 8 or p[0] != "SPEAKER":
+            continue
+        start, dur = float(p[3]), float(p[4])
+        segs.append((start, start + dur, p[7]))
+    segs.sort()
+    return segs
 
-    def fmt(x: float) -> str:
-        return f"{round(x, 2):g}"
 
+def make_speaker_words(
+        data: Transcription,
+        duration: float | None,
+        rttm: str | None,
+) -> list[SpeakerWord]:
     tokens, stamps = data.get("tokens"), data.get("timestamps")
-    speaker = "S0000"
-    lines = [f"# 1 {speaker}"]
     if tokens is None or stamps is None:
-        return "\n".join(lines) + "\n"
+        return []
 
-    words = []  # [text, start]
+    # tokens -> words: a token starting with a space begins a new word
+    words: list[list] = []  # [text, start]
     for tok, ts in zip(tokens, stamps):
         if tok.startswith(" ") or not words:
             words.append([tok.strip(), ts])
@@ -157,8 +207,49 @@ def make_lattice(data: Transcription, duration: float | None) -> str:
             words[-1][0] += tok
 
     last_end = duration if duration is not None else stamps[-1] + 0.5
-    lines = [f"# 1 {speaker}"]
+    segs = parse_rttm(rttm) if rttm else []
+
+    names: dict[str, str] = {}  # RTTM label -> S0000, S0001 (by first appearance)
+
+    def name(label: str | None) -> str:
+        if label is None:
+            return "S0000"
+        if label not in names:
+            names[label] = f"S{len(names):04d}"
+        return names[label]
+
+    result = []
     for i, (w, start) in enumerate(words):
         end = words[i + 1][1] if i + 1 < len(words) else last_end
-        lines.append(f"1 {fmt(start)} {fmt(end)} {w}")
+        result.append(SpeakerWord(w, start, end, name(pick_speaker(segs, start, end))))
+    return result
+
+
+def pick_speaker(segs, start: float, end: float) -> str | None:
+    """Speaker with the largest overlap; fall back to the nearest segment."""
+    if not segs:
+        return None
+    best, best_ov = None, 0.0
+    for s, e, spk in segs:
+        ov = min(end, e) - max(start, s)
+        if ov > best_ov:
+            best, best_ov = spk, ov
+    if best is not None:
+        return best
+    mid = (start + end) / 2
+    return min(segs, key=lambda x: 0 if x[0] <= mid <= x[1] else min(abs(mid - x[0]), abs(mid - x[1])))[2]
+
+
+def make_lattice(words: list[SpeakerWord]) -> str:
+    def fmt(x: float) -> str:
+        return f"{round(x, 2):g}"
+
+    if not words:
+        return "# 1 S0000\n"
+    lines, current = [], None
+    for w in words:
+        if w.speaker != current:
+            lines.append(f"# 1 {w.speaker}")
+            current = w.speaker
+        lines.append(f"1 {fmt(w.start)} {fmt(w.end)} {w.word}")
     return "\n".join(lines) + "\n"
