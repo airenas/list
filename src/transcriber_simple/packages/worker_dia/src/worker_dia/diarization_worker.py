@@ -1,16 +1,18 @@
 """Transcriber worker that processes transcription jobs from queue."""
+import asyncio
 import io
 
+import soundfile as sf
 import torch
-#import torchaudio
+from pyannote.audio import Pipeline
 
 from common.logging_config import get_logger
 from common.models import TranscriptionJob, QueueName, StreamName, Results, AUDIO_16k_NAME, ParamNames
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
 from worker_dia.config import Settings
-from pyannote.audio import Pipeline
-import soundfile as sf
+
+# import torchaudio
 
 logger = get_logger(__name__)
 
@@ -28,10 +30,12 @@ def extract_speakers_from_job(job: TranscriptionJob) -> int | None:
         logger.warning("Invalid number of speakers in job params", job_id=job.id, value=res)
         return None
 
+
 def annotation_to_rttm(annotation) -> str:
     buf = io.StringIO()
     annotation.write_rttm(buf)
     return buf.getvalue()
+
 
 class DiarizationWorker(BaseWorker):
     """Worker that processes transcription jobs from Redis queue."""
@@ -82,18 +86,21 @@ class DiarizationWorker(BaseWorker):
             job: TranscriptionJob object containing job details
         """
         async with self.nats.temp_audio(job.id, AUDIO_16k_NAME) as audio_path:
-            return await self._diarize(str(audio_path), job)
+            number_of_speakers = extract_speakers_from_job(job)
+            logger.info("number_of_speakers", job_id=job.id, number_of_speakers=number_of_speakers)
+            res = await asyncio.to_thread(self._diarize, audio_path, number_of_speakers)
 
-    async def _diarize(self, audio_path: str, job: TranscriptionJob):
+        await self.nats.save_result_file(res, job.id, Results.DIARIZATION_RTTM)
+        await self.nats.publish(QueueName.RESULT_MAKE, job.id)
+        return {}
+
+    async def _diarize(self, audio_path: str, number_of_speakers: int | None):
         """Diarizes the audio file and saves the result.
 
         Args:
             audio_path: Path to the audio file
-            job: TranscriptionJob object containing job details
+            number_of_speakers: Number of speakers in the audio file
             """
-        self.logger.info("diarizing_audio", job_id=job.id)
-        number_of_speakers = extract_speakers_from_job(job)
-        logger.info("number_of_speakers", job_id=job.id, number_of_speakers=number_of_speakers)
         # waveform, sample_rate = torchaudio.load(audio_path)
         data, sample_rate = sf.read(audio_path, dtype="float32", always_2d=True)  # (time, channels)
         waveform = torch.from_numpy(data.T.copy())
@@ -102,7 +109,4 @@ class DiarizationWorker(BaseWorker):
             raise RuntimeError("Diarization pipeline is not initialized")
         output = self.pipeline({"waveform": waveform, "sample_rate": sample_rate}, num_speakers=number_of_speakers)
         res = output.exclusive_speaker_diarization
-        rttm = annotation_to_rttm(res)
-        await self.nats.save_result_file(rttm, job.id, Results.DIARIZATION_RTTM)
-        await self.nats.publish(QueueName.RESULT_MAKE, job.id)
-        return {}
+        return annotation_to_rttm(res)
