@@ -93,8 +93,6 @@ services:
     restart: on-failure
 
 volumes:
-  valkey-data:
-    driver: local
   transcriber-data:
     driver: local
   model:

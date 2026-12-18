@@ -4,6 +4,7 @@ import asyncio
 import json
 
 import soundfile as sf
+import torch
 
 from common.logging_config import get_logger
 from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob, AUDIO_16k_NAME
@@ -47,6 +48,14 @@ class TranscriberWorker(BaseWorker):
             "loading_transcription_model", model_path=self.settings.worker.model_path
         )
         self.transcriber = ZipformerSSLTranscriber(self.settings.worker.model_path)
+
+        self.logger.info("cuda", available=torch.cuda.is_available())
+        for name in ("model", "_model", "net"):  # guess the attribute name
+            m = getattr(self.transcriber.asr, name, None)
+            if isinstance(m, torch.nn.Module):
+                self.logger.info("asr_device", attr=name, device=str(next(m.parameters()).device))
+                break
+
         self.logger.info("transcription_model_loaded")
 
     async def _process(self, job: TranscriptionJob) -> dict:
