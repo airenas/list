@@ -28,10 +28,6 @@ class WorkerSettings(BaseSettings):
         default=4, description="Max redelivery attempts for NATS"
     )
     retry_delay: int = Field(default=15, description="Retry delay in seconds for NATS")
-    enabled: list[WorkerName] = Field(
-        default=[WorkerName.START, WorkerName.TRANSCRIBER, WorkerName.DIARIZE, WorkerName.RESULT_MAKE, WorkerName.CONVERT],
-        description="List of enabled workers",
-    )
 
     @field_validator("log_level")
     @classmethod

@@ -7,6 +7,12 @@ from pydantic import BaseModel, Field, field_validator
 
 AUDIO_16k_NAME = "audio.16k.wav"
 
+
+class ParamNames(str, Enum):
+    NUMBER_OF_SPEAKERS = "number_of_speakers"
+    RECOGNIZER = "recognizer"
+
+
 class Results(str, Enum):
     """Results enumeration."""
 
@@ -37,7 +43,6 @@ class QueueName(str, Enum):
     DIARIZE = "jobs.diarize"
     TRANSCRIBE = "jobs.transcribe"
     RESULT_MAKE = "jobs.result_make"
-
 
     @classmethod
     def all(cls) -> list[str]:

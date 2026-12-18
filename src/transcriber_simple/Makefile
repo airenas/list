@@ -66,6 +66,10 @@ run/worker: check/venv
 	@echo "Starting background workers (Transcriber + Cleaner)..."
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m worker.app
 ####################################################################
+run/worker-dia: check/venv
+	@echo "Starting background workers (Diarization)..."
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m worker_dia.app
+####################################################################
 test: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/*/tests -v --tb=short
 ####################################################################
@@ -74,7 +78,8 @@ test/cov: check/venv
 	@echo "Coverage report generated in htmlcov/index.html"
 ####################################################################
 lint: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check packages/*/src packages/*/tests####################################################################
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check packages/*/src packages/*/tests
+####################################################################
 lint/fix: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check --fix packages/*/src packages/*/tests 
 ####################################################################

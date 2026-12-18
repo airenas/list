@@ -15,7 +15,7 @@ from common.exceptions import (
 from common.logging_config import LoggerMixin, get_logger
 from common.models import (
     JobStatus,
-    TranscriptionJob,
+    TranscriptionJob, ParamNames, Results,
 )
 from common.nats_queue import NatsQueue
 from fastapi import (
@@ -161,9 +161,9 @@ class APIServer(LoggerMixin):
                 # Create params dict for the job
                 params = {"original_file": filename}
                 if recognizer:
-                    params["recognizer"] = recognizer
+                    params[ParamNames.RECOGNIZER.value] = recognizer
                 if numberOfSpeakers:
-                    params["numberOfSpeakers"] = numberOfSpeakers
+                    params[ParamNames.NUMBER_OF_SPEAKERS.value] = numberOfSpeakers
 
                 # Enqueue transcribe job with the same job_id
                 await self.nats.start_job(
@@ -598,7 +598,13 @@ class APIServer(LoggerMixin):
                         status_code=404,
                         detail=f"Result '{name}' not found for job {job_id}",
                     )
-                value = await self.nats.get_txt(job_id, name)
+                res_name = Results(name)
+                if res_name not in Results:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Invalid result name '{name}'",
+                    )
+                value = await self.nats.get_txt(job_id, res_name)
                 if value is None:
                     raise HTTPException(
                         status_code=404,

@@ -9,8 +9,8 @@ from common.exceptions import JobProcessingError
 from common.logging_config import get_logger
 from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob
 from common.nats_queue import NatsQueue
-from worker.base_worker import BaseWorker
-from worker.config import Settings
+from common.worker.base_worker import BaseWorker
+from common.worker.config import Settings
 
 logger = get_logger(__name__)
 

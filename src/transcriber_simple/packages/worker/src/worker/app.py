@@ -8,10 +8,9 @@ import torch
 from common.logging_config import LoggerMixin, configure_logging, get_logger
 from common.nats_queue import NatsQueue
 from worker import TranscriberWorker
-from worker.base_worker import BaseWorker
-from worker.config import Settings, WorkerName
+from common.worker.base_worker import BaseWorker
+from common.worker.config import Settings, WorkerName
 from worker.convert_worker import ConvertWorker
-from worker.diarization_worker import DiarizationWorker
 from worker.result_make_worker import ResultMakeWorker
 from worker.start_worker import StartWorker
 
@@ -20,7 +19,6 @@ logger = get_logger(__name__)
 WORKERS: dict[WorkerName, type[BaseWorker]] = {
     WorkerName.START: StartWorker,
     WorkerName.TRANSCRIBER: TranscriberWorker,
-    WorkerName.DIARIZE: DiarizationWorker,
     WorkerName.RESULT_MAKE: ResultMakeWorker,
     WorkerName.CONVERT: ConvertWorker,
 }
@@ -42,9 +40,8 @@ class WorkerApp(LoggerMixin):
         try:
             workers = []
             for name, wrk in WORKERS.items():
-                if name in self.settings.worker.enabled:
-                    self.logger.info("starting_worker", worker=name.value)
-                    workers.append(wrk(self.settings, self.nats, name=name.value))
+                self.logger.info("starting_worker", worker=name.value)
+                workers.append(wrk(self.settings, self.nats, name=name.value))
             await asyncio.gather(*(w.initialize() for w in workers))
             await self._run_all(workers, stop)
         finally:

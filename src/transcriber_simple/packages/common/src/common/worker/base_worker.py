@@ -8,7 +8,7 @@ import nats.errors
 from common.logging_config import LoggerMixin, get_logger
 from common.models import JobStatus, QueueName, StreamName, TranscriptionJob
 from common.nats_queue import ACK_WAIT, NatsQueue
-from worker.config import Settings
+from common.worker.config import Settings
 
 logger = get_logger(__name__)
 

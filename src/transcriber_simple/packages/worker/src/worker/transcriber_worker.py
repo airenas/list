@@ -8,8 +8,8 @@ import soundfile as sf
 from common.logging_config import get_logger
 from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob, AUDIO_16k_NAME
 from common.nats_queue import NatsQueue
-from worker.base_worker import BaseWorker
-from worker.config import Settings
+from common.worker.base_worker import BaseWorker
+from common.worker.config import Settings
 from worker.transcription.transcriber import ZipformerSSLTranscriber
 
 logger = get_logger(__name__)

@@ -19,12 +19,14 @@ torchaudio = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 transcriber-simple-common = { workspace = true }
 transcriber-simple-worker = { workspace = true }
 transcriber-simple-gateway = { workspace = true }
+#transcriber-simple-worker-dia = { workspace = true }
 
 [tool.uv]
 package = false
 
 [tool.uv.workspace]
 members = ["packages/*"]
+exclude = ["packages/worker_dia"]
 
 [dependency-groups]
 dev = ["pytest", "ruff", "pytest-asyncio", "pytest-cov", "httpx", "fakeredis"]
