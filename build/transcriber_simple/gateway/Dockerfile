@@ -49,24 +49,7 @@ ENV SERVER_PORT=8000 \
     SERVER_RELOAD=false \
     SERVER_WORKERS=2 \
     SERVER_LOG_LEVEL=info \
-    SERVER_UPLOAD_DIR=/data
-
-# Redis Configuration
-ENV REDIS_HOST=redis \
-    REDIS_PORT=6379 \
-    REDIS_DB=0 \
-    REDIS_SOCKET_TIMEOUT=5 \
-    REDIS_SOCKET_CONNECT_TIMEOUT=5 \
-    REDIS_MAX_CONNECTIONS=50
-
-# Job Configuration
-ENV JOB_TIMEOUT=3600 \
-    JOB_RESULT_TTL=86400 \
-    JOB_FAILURE_TTL=259200 \
-    JOB_MAX_RETRIES=3 \
-    JOB_RETRY_DELAY=60 \
-    JOB_MAX_FILE_SIZE=100000000
-
+    SERVER_MAX_FILE_SIZE=100000000
 
 # Copy uv-managed Python + venv if not copying /root/.local/share/uv
 COPY --from=builder /opt/python /opt/python
