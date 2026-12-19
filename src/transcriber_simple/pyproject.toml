@@ -29,7 +29,15 @@ members = ["packages/*"]
 exclude = ["packages/worker_dia"]
 
 [dependency-groups]
-dev = ["pytest", "ruff", "pytest-asyncio", "pytest-cov", "httpx", "fakeredis"]
+dev = [
+    "pytest",
+    "ruff",
+    "pytest-asyncio",
+    "pytest-cov",
+    "httpx",
+    "fakeredis",
+    "pytest-nats>=0.0.2",
+]
 
 [tool.ruff]
 line-length = 100

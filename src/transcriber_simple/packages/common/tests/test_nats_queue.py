@@ -6,31 +6,64 @@ from unittest.mock import AsyncMock, MagicMock
 import nats
 import pytest
 from common.config import NatsSettings
+from common.models import QueueName, Results, StreamName
 from common.nats_queue import NatsQueue
 from nats.js.errors import BucketNotFoundError
+from pytest_nats import GitHub, NatsServer, nats_server_fixture
+
+nats_server = nats_server_fixture(GitHub("2.12.15"), jetstream=True)
 
 
-async def test_startup_connects_and_initializes_resources(monkeypatch):
-    client = MagicMock()
-    client.connect = AsyncMock()
-    client.close = AsyncMock()
-    js = client.jetstream.return_value
-    js.object_store = AsyncMock()
-    js.key_value = AsyncMock()
-    js.add_stream = AsyncMock()
-    monkeypatch.setattr(nats, "NATS", lambda: client)
-    settings = NatsSettings()
+async def test_startup_connects_and_initializes_resources(nats_server: NatsServer):
+    settings = NatsSettings(url=nats_server.url)
     queue = NatsQueue(settings)
 
-    assert await queue.startup() is queue
+    try:
+        assert await queue.startup() is queue
+        assert queue.nats is not None and queue.nats.is_connected
+        await queue.nats.flush(timeout=1)
+        assert await queue.js.object_store(bucket=settings.audio_bucket)
+        assert await queue.js.object_store(bucket=settings.results_bucket)
+        assert await queue.js.key_value(bucket=settings.jobs_bucket)
+        jobs_stream = await queue.js.stream_info(StreamName.JOBS.value)
+        assert set(jobs_stream.config.subjects) == set(QueueName.all())
+        await queue.js.stream_info(StreamName.ADVISORIES.value)
+    finally:
+        await queue.close()
 
-    client.connect.assert_awaited_once_with(
-        settings.url, user=settings.user, password=settings.password
-    )
-    assert js.object_store.await_count == 2
-    js.key_value.assert_awaited_once()
-    js.add_stream.assert_awaited_once()
-    client.close.assert_not_awaited()
+
+async def test_connected_reports_connection_state(nats_server: NatsServer):
+    queue = NatsQueue(NatsSettings(url=nats_server.url))
+
+    assert not await queue.connected()
+    try:
+        await queue.startup()
+        assert await queue.connected()
+    finally:
+        await queue.close()
+    assert not await queue.connected()
+
+
+async def test_save_and_retrieve_result_file(nats_server: NatsServer):
+    queue = NatsQueue(NatsSettings(url=nats_server.url))
+    job_id = "job-1"
+    result = Results.RESULT_TXT
+    text = "Transcription: labas, pasauli!"
+
+    try:
+        await queue.startup()
+        assert await queue.get_file(job_id, result) is None
+        assert await queue.get_txt(job_id, result) is None
+        assert not await queue.result_exists(job_id, result)
+
+        assert await queue.save_result_file(text, job_id, result) == job_id
+        assert await queue.result_exists(job_id, result)
+        assert await queue.get_file(job_id, result) == text.encode()
+        assert await queue.get_txt(job_id, result) == text
+        assert await queue.get_txt("other-job", result) is None
+        assert await queue.get_txt(job_id, Results.RESULT_FINAL_TXT) is None
+    finally:
+        await queue.close()
 
 
 async def test_startup_connection_timeout_closes_client(monkeypatch):
