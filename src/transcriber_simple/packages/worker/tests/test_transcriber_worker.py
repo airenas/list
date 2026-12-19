@@ -6,7 +6,14 @@ import json
 import wave
 
 import pytest
-from common.models import AUDIO_16k_NAME, ErrorCode, JobStatus, QueueName, Results, StreamName
+from common.models import (
+    AUDIO_16k_NAME,
+    ErrorCode,
+    JobStatus,
+    QueueName,
+    Results,
+    StreamName,
+)
 from common.nats_queue import NatsQueue
 from common.worker.config import Settings, WorkerSettings
 from worker.transcriber_worker import TranscriberWorker
@@ -41,7 +48,9 @@ async def test_transcription_retries_and_reports_failure(
     monkeypatch.setattr(
         "worker.transcriber_worker.ZipformerSSLTranscriber.__init__", initialize_model
     )
-    monkeypatch.setattr("worker.transcriber_worker.ZipformerSSLTranscriber.transcribe", transcribe)
+    monkeypatch.setattr(
+        "worker.transcriber_worker.ZipformerSSLTranscriber.transcribe", transcribe
+    )
     settings = Settings(
         nats=queue.settings, worker=WorkerSettings(max_redeliver=2, retry_delay=0)
     )
@@ -58,7 +67,9 @@ async def test_transcription_retries_and_reports_failure(
                 job = await queue.get_job("retry-job")
                 result = await queue.get_txt("retry-job", Results.TRANSCRIPTION_JSON)
                 duration = await queue.get_txt("retry-job", Results.DURATION_TXT)
-                if (result is not None and duration is not None) or job.error_code is not None:
+                if (
+                    result is not None and duration is not None
+                ) or job.error_code is not None:
                     break
                 await asyncio.sleep(0.05)
 

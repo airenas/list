@@ -57,6 +57,7 @@ install: check/uv
 	@echo "Installing dependencies..."
 	$(UV) sync --all-extras --all-packages
 	@echo "✓ Setup complete!"
+	cd packages/worker_dia && make install
 ####################################################################
 run/api: check/venv
 	@echo "Starting API server on $(SERVER_HOST):$(SERVER_PORT)..."
@@ -68,11 +69,12 @@ run/worker: check/venv
 ####################################################################
 run/worker-dia: check/venv
 	@echo "Starting background workers (Diarization)..."
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m worker_dia.app
+	cd packages/worker_dia && make run/worker
 ####################################################################
 test: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/common/tests \
 		packages/gateway/tests packages/worker/tests -v --tb=short
+	cd packages/worker_dia && make test
 ####################################################################
 test/cov: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/*/tests -v --cov=src --cov-report=html
@@ -80,20 +82,25 @@ test/cov: check/venv
 ####################################################################
 lint: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check packages/*/src packages/*/tests
+	cd packages/worker_dia && make lint
 ####################################################################
 lint/fix: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check --fix packages/*/src packages/*/tests 
+	cd packages/worker_dia && make lint/fix
 ####################################################################
 format: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m black packages/*/src packages/*/tests
+	cd packages/worker_dia && make format
 
 ####################################################################
 format/check: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m black --check packages/*/src packages/*/tests
+	cd packages/worker_dia && make format/check
 
 ####################################################################
 type-check: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m mypy packages/*/src
+	cd packages/worker_dia && make type-check
 ####################################################################
 clean:
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
@@ -103,5 +110,6 @@ clean:
 	rm -rf .coverage htmlcov build dist 2>/dev/null || true
 	rm -rf $(VENV)
 	@echo "✓ Cleaned build artifacts"
+	cd packages/worker_dia && make clean
 ####################################################################
 .EXPORT_ALL_VARIABLES:

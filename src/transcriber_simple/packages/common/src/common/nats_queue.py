@@ -16,14 +16,28 @@ from nats.js.api import (
     StorageType,
     StreamConfig,
 )
-from nats.js.errors import BucketNotFoundError, ObjectNotFoundError, NotFoundError, NoKeysError
+from nats.js.errors import (
+    BucketNotFoundError,
+    NoKeysError,
+    NotFoundError,
+    ObjectNotFoundError,
+)
 from nats.js.kv import KeyValue
 from nats.js.object_store import ObjectStore
 
 from common.config import NatsSettings
 from common.exceptions import JobNotFoundError
 from common.logging_config import LoggerMixin
-from common.models import ErrorCode, JobStatus, QueueName, StreamName, TranscriptionJob, Results, AUDIO_16k_NAME, KVKeys
+from common.models import (
+    AUDIO_16k_NAME,
+    ErrorCode,
+    JobStatus,
+    KVKeys,
+    QueueName,
+    Results,
+    StreamName,
+    TranscriptionJob,
+)
 
 NATS_CONNECT_TIMEOUT = 5
 ACK_WAIT = 90  # seconds to wait for ack before redelivery
@@ -260,7 +274,9 @@ class NatsQueue(LoggerMixin):
             )
             raise
 
-    async def pull_subscribe(self, stream: StreamName, queue: QueueName, durable: str, max_deliver: int = 3):
+    async def pull_subscribe(
+        self, stream: StreamName, queue: QueueName, durable: str, max_deliver: int = 3
+    ):
         return await self.js.pull_subscribe(
             queue.value,  # subject
             durable=durable,
@@ -310,7 +326,6 @@ class NatsQueue(LoggerMixin):
             return self.nats.is_connected
         return False
 
-
     async def watch_job(self, job_id: str):
         # default include_history=False: first the latest value, then live updates
         return await self.jobs_kv.watch(job_key(job_id), ignore_deletes=False)
@@ -349,7 +364,9 @@ class NatsQueue(LoggerMixin):
 
             self.logger.info("deleted_job_from_nats", job_id=job_id)
         except Exception as e:
-            self.logger.error("failed_to_delete_job_from_nats", job_id=job_id, error=str(e))
+            self.logger.error(
+                "failed_to_delete_job_from_nats", job_id=job_id, error=str(e)
+            )
             raise
 
     async def update_job(self, job: TranscriptionJob):

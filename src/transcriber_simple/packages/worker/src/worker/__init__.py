@@ -1,7 +1,7 @@
 """Worker package for transcriber service."""
 
-from worker.transcription.transcriber import TranscriberBase
 from worker.transcriber_worker import TranscriberWorker
+from worker.transcription.transcriber import TranscriberBase
 
 
 def __getattr__(name: str):

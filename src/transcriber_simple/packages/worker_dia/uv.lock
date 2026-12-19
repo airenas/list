@@ -2982,6 +2982,20 @@ wheels = [
 ]
 
 [[package]]
+name = "pytest-nats"
+version = "0.0.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpx2" },
+    { name = "platformdirs" },
+    { name = "pytest" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/80/88/65653f014684e3db9e58cb4d020d1224526b3f5d9d029ad78fc6b18fe668/pytest_nats-0.0.2.tar.gz", hash = "sha256:b1b399d56482a2b70cb553cc79b2cc86b30a01cdc1c17a60cae3e5e45e7085db", size = 21053, upload-time = "2026-08-30T20:35:18.127Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9b/28/b04b43e8b3d6a2ffbe954fccad3b328258b3c5913e2ff1ef44535cd5f5db/pytest_nats-0.0.2-py3-none-any.whl", hash = "sha256:56e56d0628656cedf5a0092add5b9b993161a2b767851f8e7dd143bd86a2f7f3", size = 14547, upload-time = "2026-08-30T20:35:16.905Z" },
+]
+
+[[package]]
 name = "python-dateutil"
 version = "4.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3655,6 +3669,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
+    { name = "pytest-nats" },
     { name = "ruff" },
 ]
 
@@ -3668,6 +3683,7 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.4.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=4.1.0" },
+    { name = "pytest-nats", marker = "extra == 'dev'", specifier = ">=0.0.2" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.1.0" },
     { name = "soundfile", specifier = ">=0.14.0" },

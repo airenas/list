@@ -4,12 +4,12 @@ import asyncio
 import signal
 
 import torch
-
 from common.logging_config import LoggerMixin, configure_logging, get_logger
 from common.nats_queue import NatsQueue
-from worker import TranscriberWorker
 from common.worker.base_worker import BaseWorker
 from common.worker.config import Settings, WorkerName
+
+from worker import TranscriberWorker
 from worker.convert_worker import ConvertWorker
 from worker.result_make_worker import ResultMakeWorker
 from worker.start_worker import StartWorker

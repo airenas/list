@@ -5,12 +5,19 @@ import json
 
 import soundfile as sf
 import torch
-
 from common.logging_config import get_logger
-from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob, AUDIO_16k_NAME
+from common.models import (
+    AUDIO_16k_NAME,
+    JobStatus,
+    QueueName,
+    Results,
+    StreamName,
+    TranscriptionJob,
+)
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
 from common.worker.config import Settings
+
 from worker.transcription.transcriber import ZipformerSSLTranscriber
 
 logger = get_logger(__name__)
@@ -26,10 +33,7 @@ class TranscriberWorker(BaseWorker):
         return QueueName.TRANSCRIBE
 
     def __init__(
-            self,
-            settings: Settings,
-            nats_: NatsQueue,
-            name: str = "transcriber-worker"
+        self, settings: Settings, nats_: NatsQueue, name: str = "transcriber-worker"
     ):
         """Initialize transcriber worker.
 
@@ -53,7 +57,9 @@ class TranscriberWorker(BaseWorker):
         for name in ("model", "_model", "net"):  # guess the attribute name
             m = getattr(self.transcriber.asr, name, None)
             if isinstance(m, torch.nn.Module):
-                self.logger.info("asr_device", attr=name, device=str(next(m.parameters()).device))
+                self.logger.info(
+                    "asr_device", attr=name, device=str(next(m.parameters()).device)
+                )
                 break
 
         self.logger.info("transcription_model_loaded")
@@ -98,9 +104,7 @@ class TranscriberWorker(BaseWorker):
         await self.nats.save_result_file(
             json.dumps(result), job.id, Results.TRANSCRIPTION_JSON
         )
-        await self.nats.save_result_file(
-            str(duration), job.id, Results.DURATION_TXT
-        )
+        await self.nats.save_result_file(str(duration), job.id, Results.DURATION_TXT)
 
         await self.nats.publish(QueueName.RESULT_MAKE, job.id)
 

@@ -3,9 +3,14 @@
 import asyncio
 
 import av
-
 from common.logging_config import get_logger
-from common.models import JobStatus, QueueName, StreamName, TranscriptionJob, AUDIO_16k_NAME
+from common.models import (
+    AUDIO_16k_NAME,
+    JobStatus,
+    QueueName,
+    StreamName,
+    TranscriptionJob,
+)
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
 from common.worker.config import Settings
@@ -23,10 +28,7 @@ class ConvertWorker(BaseWorker):
         return QueueName.CONVERT
 
     def __init__(
-            self,
-            settings: Settings,
-            nats_: NatsQueue,
-            name: str = "convert-worker"
+        self, settings: Settings, nats_: NatsQueue, name: str = "convert-worker"
     ):
         """Initialize convert worker.
 
@@ -61,7 +63,6 @@ class ConvertWorker(BaseWorker):
             # file exists only inside this block
             return await self._convert(str(audio_path), job)
 
-
     async def _convert(self, file_path: str, job: TranscriptionJob) -> dict:
         """Run conversion in a separate thread."""
         job_id = job.id
@@ -74,16 +75,17 @@ class ConvertWorker(BaseWorker):
         await self.nats.publish(QueueName.TRANSCRIBE, job.id)
         await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 25)
 
+
 def convert(
-        src: str,
-        dst: str,
-        sr: int = 16000,
-        codec: str = "pcm_s16le",
-        layout: str = "mono",
-        bit_rate: int | None = None,
+    src: str,
+    dst: str,
+    sr: int = 16000,
+    codec: str = "pcm_s16le",
+    layout: str = "mono",
+    bit_rate: int | None = None,
 ) -> None:
     with av.open(src) as inp, av.open(
-            dst, "w"
+        dst, "w"
     ) as out:  # output format comes from the extension
         out_stream = out.add_stream(codec, rate=sr, layout=layout)
         if bit_rate:
@@ -95,7 +97,7 @@ def convert(
             layout=layout,
             rate=sr,
             frame_size=out_stream.frame_size
-                       or 0,  # lossy codecs need fixed frame sizes
+            or 0,  # lossy codecs need fixed frame sizes
         )
 
         def encode(frames):

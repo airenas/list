@@ -1,4 +1,5 @@
 """Configuration management with validation."""
+
 from enum import Enum
 
 from pydantic import ConfigDict, Field, field_validator

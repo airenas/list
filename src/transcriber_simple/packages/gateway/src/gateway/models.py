@@ -1,6 +1,5 @@
 """Data models for the transcriber API."""
 
-
 from pydantic import BaseModel, Field
 
 

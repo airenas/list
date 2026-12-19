@@ -15,12 +15,7 @@ logger = get_logger(__name__)
 
 class BaseWorker(LoggerMixin, ABC):
 
-    def __init__(
-            self,
-            settings: Settings,
-            nats_: NatsQueue,
-            name: str = "worker"
-    ):
+    def __init__(self, settings: Settings, nats_: NatsQueue, name: str = "worker"):
         """Initialize transcriber worker.
 
         Args:
@@ -39,18 +34,18 @@ class BaseWorker(LoggerMixin, ABC):
     @abstractmethod
     def stream(self) -> StreamName:
         """Return the stream to listen"""
-        pass
 
     @abstractmethod
     def queue(self) -> QueueName:
         """Return the queue to listen"""
-        pass
 
     async def run(self, stop: asyncio.Event) -> None:
         """Fetch one job at a time until `stop` is set."""
         sub = await self.nats.pull_subscribe(
-            stream=self.stream(), queue=self.queue(), durable=self.name,
-            max_deliver=self.settings.worker.max_redeliver
+            stream=self.stream(),
+            queue=self.queue(),
+            durable=self.name,
+            max_deliver=self.settings.worker.max_redeliver,
         )
         self.logger.info("started", durable=self.name)
 
@@ -88,7 +83,7 @@ class BaseWorker(LoggerMixin, ABC):
         await self.nats.set_job_error(job_id, err_str)
 
     async def _set_job_status(
-            self, job_id: str, status: JobStatus, progress: int | None = None
+        self, job_id: str, status: JobStatus, progress: int | None = None
     ):
         """Set job status in NATS."""
         self.logger.info("job_status_update", job_id=job_id, status=status)

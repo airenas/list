@@ -133,7 +133,9 @@ async def test_upload_and_status(client: httpx.AsyncClient, queue: NatsQueue):
     ("filename", "content"),
     [("test.txt", b"unsupported"), ("test.wav", b"")],
 )
-async def test_upload_rejects_invalid_files(client: httpx.AsyncClient, filename, content):
+async def test_upload_rejects_invalid_files(
+    client: httpx.AsyncClient, filename, content
+):
     response = await client.post(
         "/tr01/transcriber/upload",
         files={"file": (filename, content)},
@@ -153,7 +155,9 @@ async def test_result_file(client: httpx.AsyncClient, queue: NatsQueue):
     )
     assert response.status_code == 202
     job_id = response.json()["id"]
-    result_url = f"/tr01/result.service/result/{job_id}/{Results.RESULT_FINAL_TXT.value}"
+    result_url = (
+        f"/tr01/result.service/result/{job_id}/{Results.RESULT_FINAL_TXT.value}"
+    )
 
     assert (await client.get(result_url)).status_code == 404
     job = await queue.get_job(job_id)
@@ -194,4 +198,6 @@ async def test_clean_job(client: httpx.AsyncClient, queue: NatsQueue):
         await queue.audio_store.get(audio_key(job_id, "audio.wav"))
     with pytest.raises(KeyNotFoundError):
         await queue.jobs_kv.get(ready_key)
-    assert (await client.get(f"/tr01/status.service/status/{job_id}")).status_code == 404
+    assert (
+        await client.get(f"/tr01/status.service/status/{job_id}")
+    ).status_code == 404

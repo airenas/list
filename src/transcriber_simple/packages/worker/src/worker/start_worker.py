@@ -1,7 +1,7 @@
 """Transcriber worker that processes transcription jobs from queue."""
 
 from common.logging_config import get_logger
-from common.models import TranscriptionJob, QueueName, StreamName, JobStatus
+from common.models import JobStatus, QueueName, StreamName, TranscriptionJob
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
 from common.worker.config import Settings
@@ -13,10 +13,7 @@ class StartWorker(BaseWorker):
     """Worker that processes transcription jobs from Redis queue."""
 
     def __init__(
-            self,
-            settings: Settings,
-            nats_: NatsQueue,
-            name: str = "start_worker"
+        self, settings: Settings, nats_: NatsQueue, name: str = "start_worker"
     ):
         """Initialize transcriber worker.
 

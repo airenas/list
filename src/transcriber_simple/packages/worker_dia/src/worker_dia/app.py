@@ -4,11 +4,11 @@ import asyncio
 import signal
 
 import torch
-
 from common.logging_config import LoggerMixin, configure_logging, get_logger
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
 from common.worker.config import WorkerName
+
 from worker_dia.config import Settings
 from worker_dia.diarization_worker import DiarizationWorker
 

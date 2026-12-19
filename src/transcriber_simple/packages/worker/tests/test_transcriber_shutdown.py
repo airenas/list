@@ -10,7 +10,9 @@ from worker.start_worker import StartWorker
 
 
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_worker_unsubscribes_on_shutdown(queue: NatsQueue, monkeypatch, cancel: bool):
+async def test_worker_unsubscribes_on_shutdown(
+    queue: NatsQueue, monkeypatch, cancel: bool
+):
     entered = asyncio.Event()
     release = asyncio.Event()
     stop = asyncio.Event()

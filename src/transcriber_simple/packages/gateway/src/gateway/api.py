@@ -15,7 +15,9 @@ from common.exceptions import (
 from common.logging_config import LoggerMixin, get_logger
 from common.models import (
     JobStatus,
-    TranscriptionJob, ParamNames, Results,
+    ParamNames,
+    Results,
+    TranscriptionJob,
 )
 from common.nats_queue import NatsQueue
 from fastapi import (
@@ -151,7 +153,7 @@ class APIServer(LoggerMixin):
 
                 # Stream file directly to upload directory (no memory overhead)
                 # FileHandler will check size and format while streaming
-                tr_file_name=f"audio{ext}"
+                tr_file_name = f"audio{ext}"
                 _ = await self.nats.save_audio_file(
                     file=file.file,
                     job_id=job_id,

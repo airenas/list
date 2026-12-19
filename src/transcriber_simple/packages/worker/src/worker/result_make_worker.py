@@ -3,15 +3,21 @@
 import json
 from dataclasses import dataclass
 
-from nats.js.errors import KeyWrongLastSequenceError
-from zipformer_lt.asr import Transcription
-
 from common.exceptions import JobProcessingError
 from common.logging_config import get_logger
-from common.models import JobStatus, QueueName, Results, StreamName, TranscriptionJob, KVKeys
+from common.models import (
+    JobStatus,
+    KVKeys,
+    QueueName,
+    Results,
+    StreamName,
+    TranscriptionJob,
+)
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
 from common.worker.config import Settings
+from nats.js.errors import KeyWrongLastSequenceError
+from zipformer_lt.asr import Transcription
 
 logger = get_logger(__name__)
 
@@ -34,10 +40,7 @@ class ResultMakeWorker(BaseWorker):
         return QueueName.RESULT_MAKE
 
     def __init__(
-            self,
-            settings: Settings,
-            nats_: NatsQueue,
-            name: str = "result-make-worker"
+        self, settings: Settings, nats_: NatsQueue, name: str = "result-make-worker"
     ):
         """Initialize transcriber worker.
 
@@ -73,8 +76,12 @@ class ResultMakeWorker(BaseWorker):
         parts = {Results.TRANSCRIPTION_JSON, Results.DIARIZATION_RTTM}
         have = {p for p in parts if await self.nats.result_exists(job.id, p)}
         if len(have) != len(parts):
-            self.logger.info("got msg, but missing some results, waiting for the next msg.", job_id=job.id, have=have,
-                             expected=parts)
+            self.logger.info(
+                "got msg, but missing some results, waiting for the next msg.",
+                job_id=job.id,
+                have=have,
+                expected=parts,
+            )
             return {}
 
         # Both messages can arrive at the same time and both see "complete".
@@ -105,9 +112,7 @@ class ResultMakeWorker(BaseWorker):
 
             text = result.get("text", "")
 
-            await self.nats.save_result_file(
-                text, job.id, Results.RESULT_FINAL_TXT
-            )
+            await self.nats.save_result_file(text, job.id, Results.RESULT_FINAL_TXT)
             await self.nats.save_result_file(
                 lattice_result, job.id, Results.LATTICE_RESULT
             )
@@ -188,9 +193,9 @@ def parse_rttm(text: str) -> list[tuple[float, float, str]]:
 
 
 def make_speaker_words(
-        data: Transcription,
-        duration: float | None,
-        rttm: str | None,
+    data: Transcription,
+    duration: float | None,
+    rttm: str | None,
 ) -> list[SpeakerWord]:
     tokens, stamps = data.get("tokens"), data.get("timestamps")
     if tokens is None or stamps is None:
@@ -235,7 +240,12 @@ def pick_speaker(segs, start: float, end: float) -> str | None:
     if best is not None:
         return best
     mid = (start + end) / 2
-    return min(segs, key=lambda x: 0 if x[0] <= mid <= x[1] else min(abs(mid - x[0]), abs(mid - x[1])))[2]
+    return min(
+        segs,
+        key=lambda x: (
+            0 if x[0] <= mid <= x[1] else min(abs(mid - x[0]), abs(mid - x[1]))
+        ),
+    )[2]
 
 
 def make_lattice(words: list[SpeakerWord]) -> str:

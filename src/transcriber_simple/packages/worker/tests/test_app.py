@@ -38,7 +38,9 @@ async def test_worker_crash_stops_other_workers_and_closes_nats(
         "worker.app.WORKERS",
         {WorkerName.START: WaitingWorker, WorkerName.CONVERT: CrashingWorker},
     )
-    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", lambda *args: None)
+    monkeypatch.setattr(
+        asyncio.get_running_loop(), "add_signal_handler", lambda *args: None
+    )
     app = WorkerApp(Settings(nats=NatsSettings(url=nats_server.url)))
 
     with pytest.raises(ExceptionGroup) as exc_info:

@@ -58,33 +58,33 @@ install: check/uv
 	$(UV) sync --all-extras --all-packages
 	@echo "✓ Setup complete!"
 ####################################################################
-run/worker-dia: check/venv
+run/worker: check/venv
 	@echo "Starting background workers (Diarization)..."
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m worker_dia.app
 ####################################################################
 test: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/*/tests -v --tb=short
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest tests -v --tb=short
 ####################################################################
 test/cov: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/*/tests -v --cov=src --cov-report=html
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest tests -v --cov=src --cov-report=html
 	@echo "Coverage report generated in htmlcov/index.html"
 ####################################################################
 lint: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check packages/*/src packages/*/tests
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check src tests
 ####################################################################
 lint/fix: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check --fix packages/*/src packages/*/tests 
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m ruff check --fix src tests 
 ####################################################################
 format: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m black packages/*/src packages/*/tests
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m black src tests
 
 ####################################################################
 format/check: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m black --check packages/*/src packages/*/tests
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m black --check src tests
 
 ####################################################################
 type-check: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m mypy packages/*/src
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m mypy src
 ####################################################################
 clean:
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true

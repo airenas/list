@@ -27,9 +27,13 @@ from worker.result_make_worker import make_lattice
 
 
 @pytest_asyncio.fixture
-async def api(nats_server: NatsServer) -> AsyncIterator[tuple[httpx.AsyncClient, APIServer]]:
+async def api(
+    nats_server: NatsServer,
+) -> AsyncIterator[tuple[httpx.AsyncClient, APIServer]]:
     api = APIServer(GatewaySettings(nats=NatsSettings(url=nats_server.url)))
-    server = uvicorn.Server(uvicorn.Config(api.get_app(), log_level="error", lifespan="on"))
+    server = uvicorn.Server(
+        uvicorn.Config(api.get_app(), log_level="error", lifespan="on")
+    )
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.bind(("127.0.0.1", 0))
     sock.listen()
@@ -153,7 +157,9 @@ async def test_worker_pipeline(
     def register_signal(sig, callback, *args):
         stop_events.append(args[-1])
 
-    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", register_signal)
+    monkeypatch.setattr(
+        asyncio.get_running_loop(), "add_signal_handler", register_signal
+    )
     worker = WorkerApp(
         WorkerSettings(
             nats=NatsSettings(url=nats_server.url),
@@ -205,7 +211,9 @@ async def test_worker_pipeline(
                 Results.RESULT_FINAL_TXT.value,
                 Results.LATTICE_RESULT.value,
             }
-            response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
+            response = await client.get(
+                f"{result_url}/{Results.RESULT_FINAL_TXT.value}"
+            )
             assert response.status_code == 200
             assert response.text == "hello world"
             response = await client.get(f"{result_url}/{Results.LATTICE_RESULT.value}")
@@ -215,7 +223,9 @@ async def test_worker_pipeline(
             assert status["status"] == JobStatus.TR_RESULT_MAKE.value
             assert status["errorCode"] == "SERVICE_ERROR"
             assert "result merge failed" in status["error"]
-            response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
+            response = await client.get(
+                f"{result_url}/{Results.RESULT_FINAL_TXT.value}"
+            )
             assert response.status_code == 404
             await api_server.nats.publish(QueueName.RESULT_MAKE, job_id)
             async with asyncio.timeout(5):
@@ -230,7 +240,9 @@ async def test_worker_pipeline(
             assert response.json()["status"] == JobStatus.COMPLETED.value
             assert not response.json()["errorCode"]
             assert len(merge_attempts) == 3
-            response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
+            response = await client.get(
+                f"{result_url}/{Results.RESULT_FINAL_TXT.value}"
+            )
             assert response.status_code == 200
             assert response.text == "hello world"
 
