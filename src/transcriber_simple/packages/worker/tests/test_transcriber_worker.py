@@ -1,221 +1,89 @@
-"""Tests for transcriber worker."""
+"""Transcription retry behavior with real NATS messages."""
 
-from datetime import UTC, datetime
-from unittest.mock import MagicMock, call, patch
+import asyncio
+import io
+import json
+import wave
 
 import pytest
-from common.exceptions import JobProcessingError
-from common.models import JobStatus, TranscriptionJob
-from worker.config import Settings
+from common.models import AUDIO_16k_NAME, ErrorCode, QueueName, Results, StreamName
+from common.nats_queue import NatsQueue
+from common.worker.config import Settings, WorkerSettings
 from worker.transcriber_worker import TranscriberWorker
 
 
-@pytest.fixture
-def make_worker(monkeypatch):
-    """Create a worker without loading the speech-recognition model."""
+@pytest.mark.parametrize("failures", [1, 2])
+async def test_transcription_retries_and_reports_failure(
+    queue: NatsQueue, monkeypatch: pytest.MonkeyPatch, failures: int
+):
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(16000)
+        wav.writeframes(b"\0\0" * 16000)
+    audio.seek(0)
+    await queue.save_audio_file(audio, "retry-job", AUDIO_16k_NAME)
+    await queue.start_job("retry-job", "audio.wav", {})
+    await queue.publish(QueueName.TRANSCRIBE, "retry-job")
+
+    calls = []
+
+    def initialize_model(self, model_path):
+        self.asr = None
+
+    def transcribe(self, file_path):
+        calls.append(file_path)
+        if len(calls) <= failures:
+            raise RuntimeError("transcription failed")
+        return {"text": "recognized", "tokens": ["recognized"], "timestamps": [0.0]}
+
     monkeypatch.setattr(
-        "worker.transcriber_worker.ZipformerSSLTranscriber",
-        MagicMock(),
+        "worker.transcriber_worker.ZipformerSSLTranscriber.__init__", initialize_model
     )
-    monkeypatch.setattr("worker.transcriber_worker.JobManager", MagicMock())
+    monkeypatch.setattr("worker.transcriber_worker.ZipformerSSLTranscriber.transcribe", transcribe)
+    settings = Settings(
+        nats=queue.settings, worker=WorkerSettings(max_redeliver=2, retry_delay=0)
+    )
+    worker = TranscriberWorker(settings, queue, name="retry-test")
+    await worker.initialize()
+    stop = asyncio.Event()
+    task = asyncio.create_task(worker.run(stop))
+    try:
+        async with asyncio.timeout(10):
+            while True:
+                if task.done():
+                    await task
+                    raise RuntimeError("Worker stopped before processing the job")
+                job = await queue.get_job("retry-job")
+                result = await queue.get_txt("retry-job", Results.TRANSCRIPTION_JSON)
+                duration = await queue.get_txt("retry-job", Results.DURATION_TXT)
+                if (result is not None and duration is not None) or job.error_code is not None:
+                    break
+                await asyncio.sleep(0.05)
 
-    def factory(**kwargs):
-        return TranscriberWorker(settings=Settings(), **kwargs)
-
-    return factory
-
-
-class TestTranscriberWorker:
-    """Tests for TranscriberWorker initialization and configuration."""
-
-    def test_worker_initialization(self, make_worker):
-        """Test worker initializes with correct defaults."""
-        worker = make_worker()
-
-        assert worker.name == "transcribe-wrk"
-        assert worker.queue_name == "transcribe"
-        assert worker.running is False
-        assert worker.redis_conn is None
-
-    def test_worker_custom_initialization(self, make_worker):
-        """Test worker initializes with custom parameters."""
-        worker = make_worker(name="test-transcriber", queue_name="transcribe")
-
-        assert worker.name == "test-transcriber"
-        assert worker.queue_name == "transcribe"
-        assert worker.running is False
-        assert worker.redis_conn is None
-
-    def test_worker_redis_connection_error(self, make_worker):
-        """Test worker handles Redis connection errors."""
-        worker = make_worker()
-
-        with (
-            patch("worker.base_worker.redis.Redis") as mock_redis,
-            patch("worker.base_worker.time.sleep"),
-            pytest.raises(RuntimeError, match="Connection refused"),
-        ):
-            mock_redis.return_value.ping.side_effect = RuntimeError(
-                "Connection refused"
+        assert len(calls) == 2
+        if failures == 1:
+            assert job.error_code is None
+            assert json.loads(result)["text"] == "recognized"
+            assert duration == "1.0"
+            subscription = await queue.pull_subscribe(
+                StreamName.JOBS, QueueName.RESULT_MAKE, "retry-result-test"
             )
-            worker.start()
+            try:
+                messages = await subscription.fetch(1, timeout=2)
+                assert messages[0].data == b"retry-job"
+                await messages[0].ack()
+            finally:
+                await subscription.unsubscribe()
+        else:
+            assert result is None
+            assert job.error_code == ErrorCode.SERVICE_ERROR
+            assert job.error == "transcription failed"
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, timeout=5)
 
-        assert mock_redis.call_count == 5
-        assert worker.running is False
-
-    def test_worker_stop(self, make_worker):
-        """Test worker can be stopped gracefully."""
-        worker = make_worker()
-        worker.redis_conn = MagicMock()
-
-        worker.stop()
-
-        worker.redis_conn.close.assert_called_once()
-        assert worker.running is False
-
-    def test_worker_stop_with_errors(self, make_worker):
-        """Test worker stop handles errors gracefully."""
-        worker = make_worker()
-        worker.redis_conn = MagicMock()
-        worker.redis_conn.close.side_effect = Exception("Close failed")
-
-        # Should not raise, just log the error
-        worker.stop()
-
-        assert worker.running is False
-
-    def test_worker_start_connection(self, make_worker):
-        """Test worker establishes Redis connection on start."""
-        worker = make_worker()
-
-        with patch("worker.base_worker.redis.Redis") as mock_redis_class:
-            mock_redis = mock_redis_class.return_value
-            with patch.object(
-                worker,
-                "_process_jobs",
-                side_effect=lambda: setattr(worker, "running", False),
-            ) as process_jobs:
-                worker.start()
-
-        mock_redis_class.assert_called_once_with(
-            host=worker.settings.redis.host,
-            port=worker.settings.redis.port,
-            db=worker.settings.redis.db,
-            password=worker.settings.redis.password,
-            socket_timeout=worker.settings.redis.socket_timeout,
-            socket_connect_timeout=worker.settings.redis.socket_connect_timeout,
-            socket_keepalive=worker.settings.redis.socket_keepalive,
-            decode_responses=True,
-        )
-        mock_redis.ping.assert_called_once_with()
-        mock_redis.close.assert_called_once_with()
-        process_jobs.assert_called_once_with()
-        assert worker.running is False
-
-    @patch("worker.transcriber_worker.JobManager")
-    def test_worker_process_job_success(
-        self,
-        mock_job_manager_class,
-        make_worker,
-    ):
-        """Test successful job processing."""
-        job = TranscriptionJob(
-            id="test-job-123",
-            status=JobStatus.UPLOADED,
-            file_path="/uploads/test-job-123/audio.wav",
-            params={"recognizer": "ben"},
-            started_at=datetime.now(UTC),
-            status_at=datetime.now(UTC),
-            progress=10,
-            error_code=None,
-            error="",
-            result=None,
-            retry_count=0,
-        )
-        mock_job_manager = MagicMock()
-        mock_job_manager.get_job.return_value = job
-        mock_job_manager_class.return_value = mock_job_manager
-
-        worker = make_worker()
-        transcription = {"text": "recognized words"}
-        worker.transcriber.transcribe.return_value = transcription
-
-        result = worker._process_job("test-job-123")
-
-        mock_job_manager.get_job.assert_called_once_with("test-job-123")
-        mock_job_manager.update_job.assert_has_calls(
-            [
-                call(job),
-                call(job),
-            ]
-        )
-        assert mock_job_manager.update_job.call_count == 4
-        assert mock_job_manager.publish_job_update.call_count == 4
-        worker.transcriber.transcribe.assert_called_once_with(job.file_path)
-        assert job.status is JobStatus.COMPLETED
-        assert job.progress == 100
-        assert job.result == "recognized words"
-        assert result == {
-            "job_id": job.id,
-        }
-
-    @patch("worker.transcriber_worker.JobManager")
-    def test_worker_process_job_not_found(self, mock_job_manager_class, make_worker):
-        """Test handling when job not found."""
-        mock_job_manager = MagicMock()
-        mock_job_manager.get_job.return_value = None
-        mock_job_manager_class.return_value = mock_job_manager
-
-        worker = make_worker()
-
-        with pytest.raises(JobProcessingError, match="Job not found"):
-            worker._process_job("missing-job-id")
-
-        assert mock_job_manager.get_job.call_count == 2
-        mock_job_manager.get_job.assert_called_with("missing-job-id")
-        mock_job_manager.update_job.assert_not_called()
-
-    @patch("common.job_queue.JobManager")
-    def test_job_retry_logic(self, mock_job_manager_class, make_worker):
-        """Test that failed jobs are re-queued for retry."""
-        worker = make_worker()
-        worker.redis_conn = MagicMock()
-        job = TranscriptionJob(
-            id="test-job-retry",
-            status=JobStatus.TR_TRANSCRIPTION,
-            file_path="/uploads/test-job-retry/audio.wav",
-            params={},
-            started_at=datetime.now(UTC),
-            status_at=datetime.now(UTC),
-            progress=50,
-            error_code=None,
-            error="Transcription failed",
-            result=None,
-            retry_count=0,
-        )
-        mock_job_manager = mock_job_manager_class.return_value
-        mock_job_manager.get_job.return_value = job
-        worker.job_function = MagicMock(
-            side_effect=RuntimeError("Transcription failed")
-        )
-        pop_count = 0
-
-        def pop_job(*args, **kwargs):
-            nonlocal pop_count
-            pop_count += 1
-            if pop_count == 1:
-                return ("queue:transcribe", job.id)
-            worker.running = False
-            return None
-
-        worker.redis_conn.blpop.side_effect = pop_job
-        worker.running = True
-        worker._process_jobs()
-
-        mock_job_manager_class.assert_called_once_with(
-            worker.settings.redis,
-            worker.settings.job,
-        )
-        mock_job_manager.update_job.assert_called_once_with(job)
-        worker.redis_conn.rpush.assert_called_once_with("queue:transcribe", job.id)
-        assert job.retry_count == 1
+    await queue.nats.flush(timeout=1)
+    info = await queue.js.consumer_info(StreamName.JOBS.value, worker.name)
+    assert info.num_ack_pending == 0

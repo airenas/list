@@ -1,0 +1,181 @@
+"""End-to-end worker pipeline with real HTTP and NATS servers."""
+
+import asyncio
+import io
+import socket
+import wave
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx
+import pytest
+import pytest_asyncio
+import uvicorn
+from common.config import NatsSettings
+from common.models import AUDIO_16k_NAME, JobStatus, QueueName, Results, StreamName
+from common.worker.base_worker import BaseWorker
+from common.worker.config import Settings as WorkerSettings
+from common.worker.config import WorkerName
+from common.worker.config import WorkerSettings as WorkerConfig
+from gateway.api import APIServer
+from gateway.config import Settings as GatewaySettings
+from pytest_nats import NatsServer
+from worker.app import WORKERS, WorkerApp
+from worker.convert_worker import ConvertWorker
+
+
+@pytest_asyncio.fixture
+async def api(nats_server: NatsServer) -> AsyncIterator[tuple[httpx.AsyncClient, APIServer]]:
+    api = APIServer(GatewaySettings(nats=NatsSettings(url=nats_server.url)))
+    server = uvicorn.Server(uvicorn.Config(api.get_app(), log_level="error", lifespan="on"))
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    port = sock.getsockname()[1]
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    try:
+        async with asyncio.timeout(10):
+            while not server.started:
+                if task.done():
+                    await task
+                    raise RuntimeError("API server exited before starting")
+                await asyncio.sleep(0.01)
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=5
+        ) as client:
+            yield client, api
+    finally:
+        server.should_exit = True
+        try:
+            await asyncio.wait_for(task, timeout=10)
+        finally:
+            sock.close()
+
+
+async def test_worker_pipeline(
+    api: tuple[httpx.AsyncClient, APIServer],
+    nats_server: NatsServer,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+):
+    client, api_server = api
+    input_audio = b"original audio"
+    audio_buffer = io.BytesIO()
+    with wave.open(audio_buffer, "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(16000)
+        audio.writeframes(b"\0\0" * 32000)
+    converted_audio = audio_buffer.getvalue()
+    rttm = "SPEAKER audio 1 0.0 2.0 <NA> <NA> speaker1 <NA> <NA>\n"
+    transcription = {
+        "text": "hello world",
+        "tokens": ["hello", " world"],
+        "timestamps": [0.0, 1.0],
+    }
+    calls = []
+    converted = asyncio.Event()
+
+    def fake_convert(src: str, dst: str) -> None:
+        assert Path(src).read_bytes() == input_audio
+        calls.append("convert")
+        Path(dst).write_bytes(converted_audio)
+
+    def fake_model_init(self, model_path: str) -> None:
+        self.asr = None
+
+    def fake_transcribe(self, path: str) -> dict:
+        assert Path(path).read_bytes() == converted_audio
+        calls.append("transcribe")
+        return transcription
+
+    original_convert = ConvertWorker._convert
+
+    async def record_conversion(self, file_path, job):
+        result = await original_convert(self, file_path, job)
+        converted.set()
+        return result
+
+    class FakeDiarizationWorker(BaseWorker):
+        def stream(self) -> StreamName:
+            return StreamName.JOBS
+
+        def queue(self) -> QueueName:
+            return QueueName.DIARIZE
+
+        async def _process(self, job) -> dict:
+            await asyncio.wait_for(converted.wait(), timeout=10)
+            async with self.nats.temp_audio(job.id, AUDIO_16k_NAME) as audio_path:
+                assert audio_path.read_bytes() == converted_audio
+            calls.append("diarize")
+            await self.nats.save_result_file(rttm, job.id, Results.DIARIZATION_RTTM)
+            await self.nats.publish(QueueName.RESULT_MAKE, job.id)
+            return {}
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("worker.convert_worker.convert", fake_convert)
+    monkeypatch.setattr(ConvertWorker, "_convert", record_conversion)
+    monkeypatch.setattr(
+        "worker.transcriber_worker.ZipformerSSLTranscriber.__init__", fake_model_init
+    )
+    monkeypatch.setattr(
+        "worker.transcriber_worker.ZipformerSSLTranscriber.transcribe", fake_transcribe
+    )
+    monkeypatch.setitem(WORKERS, WorkerName.DIARIZE, FakeDiarizationWorker)
+
+    stop_events = []
+
+    def register_signal(sig, callback, *args):
+        stop_events.append(args[-1])
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "add_signal_handler", register_signal)
+    worker = WorkerApp(
+        WorkerSettings(
+            nats=NatsSettings(url=nats_server.url),
+            worker=WorkerConfig(max_redeliver=1),
+        )
+    )
+    worker_task = asyncio.create_task(worker.start())
+    try:
+        response = await client.post(
+            "/tr01/transcriber/upload",
+            data={"numberOfSpeakers": "1"},
+            files={"file": ("sample.wav", input_audio, "audio/wav")},
+        )
+        assert response.status_code == 202
+        job_id = response.json()["id"]
+
+        async with asyncio.timeout(20):
+            while True:
+                if worker_task.done():
+                    await worker_task
+                    raise RuntimeError("Worker stopped before completing the job")
+                response = await client.get(f"/tr01/status.service/status/{job_id}")
+                assert response.status_code == 200
+                status = response.json()
+                assert not status["errorCode"], status
+                if status["status"] == JobStatus.COMPLETED.value:
+                    break
+                await asyncio.sleep(0.05)
+
+        assert status["progress"] == 100
+        assert status["recognizedText"] == transcription["text"]
+        assert set(status["avResults"]) == {
+            Results.RESULT_FINAL_TXT.value,
+            Results.LATTICE_RESULT.value,
+        }
+        assert sorted(calls) == ["convert", "diarize", "transcribe"]
+        result_url = f"/tr01/result.service/result/{job_id}"
+        response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
+        assert response.status_code == 200
+        assert response.text == "hello world"
+        response = await client.get(f"{result_url}/{Results.LATTICE_RESULT.value}")
+        assert response.status_code == 200
+        assert response.text == "# 1 S0000\n1 0 1 hello\n1 1 2 world\n"
+        assert await api_server.nats.get_txt(job_id, Results.DIARIZATION_RTTM) == rttm
+    finally:
+        if stop_events:
+            stop_events[0].set()
+        else:
+            worker_task.cancel()
+        await asyncio.wait_for(worker_task, timeout=10)

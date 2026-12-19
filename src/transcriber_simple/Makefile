@@ -71,7 +71,8 @@ run/worker-dia: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m worker_dia.app
 ####################################################################
 test: check/venv
-	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/*/tests -v --tb=short
+	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/common/tests \
+		packages/gateway/tests packages/worker/tests -v --tb=short
 ####################################################################
 test/cov: check/venv
 	. $(VENV)/bin/activate && $(VENV_PYTHON) -m pytest packages/*/tests -v --cov=src --cov-report=html
