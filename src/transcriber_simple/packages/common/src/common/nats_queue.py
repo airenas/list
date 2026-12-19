@@ -18,6 +18,7 @@ from nats.js.api import (
 )
 from nats.js.errors import (
     BucketNotFoundError,
+    KeyNotFoundError,
     NoKeysError,
     NotFoundError,
     ObjectNotFoundError,
@@ -298,10 +299,10 @@ class NatsQueue(LoggerMixin):
             if not entry or not entry.value:
                 return None
             job_json = entry.value.decode()
-            return TranscriptionJob.model_validate_json(job_json)
-        except Exception as e:
-            self.logger.error("failed_to_get_job", job_id=job_id, error=str(e))
-            return None
+        except KeyNotFoundError:
+            return None            
+        return TranscriptionJob.model_validate_json(job_json)
+        
 
     async def get_file(self, job_id, result: Results) -> bytes | None:
         try:
