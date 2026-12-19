@@ -79,7 +79,7 @@ class BaseWorker(LoggerMixin, ABC):
         self.logger.info("stopped", durable=self.name)
 
     async def _set_job_error(self, job_id: str, e: Exception | None):
-        """Set job status to SERVICE_ERROR in NATS."""
+        """Set the job error code to SERVICE_ERROR in NATS."""
 
         if e is not None:
             err_str = str(e)

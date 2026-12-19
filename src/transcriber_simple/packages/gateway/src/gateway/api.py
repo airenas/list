@@ -255,7 +255,7 @@ class APIServer(LoggerMixin):
                     "websocket_status_initial", job_id=job_id, status=job.status.value
                 )
                 await websocket.send_json(to_status_response(job).model_dump())
-                if job.status in final_statuses:
+                if job.error_code is not None or job.status in final_statuses:
                     self.logger.info(
                         "exit_websocket", job_id=job_id, status=job.status.value
                     )
@@ -281,7 +281,7 @@ class APIServer(LoggerMixin):
                             status=j.status.value,
                         )
                         await websocket.send_json(to_status_response(j).model_dump())
-                        if j.status in final_statuses:
+                        if j.error_code is not None or j.status in final_statuses:
                             self.logger.info(
                                 "exit_websocket", job_id=job_id, status=j.status.value
                             )

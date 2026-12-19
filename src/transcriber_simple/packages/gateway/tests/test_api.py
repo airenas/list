@@ -1,6 +1,7 @@
 """HTTP integration tests against a real API server and NATS."""
 
 import asyncio
+import json
 import socket
 from collections.abc import AsyncIterator
 
@@ -8,6 +9,7 @@ import httpx
 import pytest
 import pytest_asyncio
 import uvicorn
+import websockets
 from common.config import NatsSettings
 from common.models import JobStatus, KVKeys, QueueName, Results, StreamName
 from common.nats_queue import NatsQueue, audio_key
@@ -15,6 +17,7 @@ from gateway.api import APIServer
 from gateway.config import Settings
 from nats.js.errors import KeyNotFoundError, ObjectNotFoundError
 from pytest_nats import GitHub, NatsServer, nats_server_fixture
+from websockets.exceptions import ConnectionClosedOK
 
 nats_server = nats_server_fixture(GitHub("2.12.15"), jetstream=True)
 
@@ -62,6 +65,31 @@ async def test_health(client: httpx.AsyncClient):
 
     assert response.status_code == 200
     assert response.json() == {"status": "healthy", "nats": "connected"}
+
+
+@pytest.mark.parametrize("already_failed", [False, True])
+async def test_status_subscription_closes_on_error(
+    client: httpx.AsyncClient, queue: NatsQueue, already_failed: bool
+):
+    await queue.start_job("error-job", "audio.wav", {})
+    await queue.set_job_status("error-job", JobStatus.TR_RESULT_MAKE, 90)
+    if already_failed:
+        await queue.set_job_error("error-job", "result merge failed")
+
+    url = str(client.base_url).replace("http://", "ws://", 1).rstrip("/")
+    async with websockets.connect(f"{url}/tr01/status.service/subscribe") as websocket:
+        await websocket.send("error-job")
+        status = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
+        if not already_failed:
+            assert not status["errorCode"]
+            await queue.set_job_error("error-job", "result merge failed")
+            status = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
+
+        assert status["status"] == JobStatus.TR_RESULT_MAKE.value
+        assert status["errorCode"] == "SERVICE_ERROR"
+        assert status["error"] == "result merge failed"
+        with pytest.raises(ConnectionClosedOK):
+            await asyncio.wait_for(websocket.recv(), timeout=5)
 
 
 async def test_upload_and_status(client: httpx.AsyncClient, queue: NatsQueue):

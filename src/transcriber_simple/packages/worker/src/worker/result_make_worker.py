@@ -79,15 +79,18 @@ class ResultMakeWorker(BaseWorker):
 
         # Both messages can arrive at the same time and both see "complete".
         # An atomic creation makes sure only one of them does the merge.
+        ready_key = f"{job.id}/{KVKeys.RESULT_READY.value}"
         try:
-            await self.nats.jobs_kv.create(f"{job.id}/{KVKeys.RESULT_READY}", b"1")
+            ready_revision = await self.nats.jobs_kv.create(ready_key, b"1")
         except KeyWrongLastSequenceError:  # key already exists
             return {}
 
-        await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 90)
+        if job.status == JobStatus.COMPLETED:
+            return {}
 
+        completed = False
         try:
-
+            await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 90)
             transcript_str = await self.nats.get_txt(job.id, Results.TRANSCRIPTION_JSON)
             result = json.loads(transcript_str) if transcript_str else {}
 
@@ -118,21 +121,16 @@ class ResultMakeWorker(BaseWorker):
                 Results.LATTICE_RESULT.value,
             ]
             await self.nats.update_job(job)
-            logger.info(
-                "job_completed",
-                job_id=job.id,
-                result_length=len(text) if text else 0,
-            )
-            return {
-                "job_id": job.id,
-            }
+            completed = True
+            return {}
 
-        except JobProcessingError as e:
-            await self._set_job_error(job.id, e)
+        except JobProcessingError:
             raise
         except Exception as e:
-            await self._set_job_error(job.id, e)
-            raise JobProcessingError(job.id, str(e))
+            raise JobProcessingError(job.id, str(e)) from e
+        finally:
+            if not completed:
+                await self.nats.jobs_kv.delete(ready_key, last=ready_revision)
 
 
 # def make_lattice(data: Transcription, duration: float | None) -> str:

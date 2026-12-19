@@ -6,7 +6,7 @@ import json
 import wave
 
 import pytest
-from common.models import AUDIO_16k_NAME, ErrorCode, QueueName, Results, StreamName
+from common.models import AUDIO_16k_NAME, ErrorCode, JobStatus, QueueName, Results, StreamName
 from common.nats_queue import NatsQueue
 from common.worker.config import Settings, WorkerSettings
 from worker.transcriber_worker import TranscriberWorker
@@ -79,6 +79,7 @@ async def test_transcription_retries_and_reports_failure(
         else:
             assert result is None
             assert job.error_code == ErrorCode.SERVICE_ERROR
+            assert job.status == JobStatus.TR_TRANSCRIPTION
             assert job.error == "transcription failed"
     finally:
         stop.set()

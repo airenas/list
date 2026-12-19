@@ -19,9 +19,11 @@ from common.worker.config import WorkerName
 from common.worker.config import WorkerSettings as WorkerConfig
 from gateway.api import APIServer
 from gateway.config import Settings as GatewaySettings
+from nats.js.errors import NotFoundError
 from pytest_nats import NatsServer
 from worker.app import WORKERS, WorkerApp
 from worker.convert_worker import ConvertWorker
+from worker.result_make_worker import make_lattice
 
 
 @pytest_asyncio.fixture
@@ -52,11 +54,13 @@ async def api(nats_server: NatsServer) -> AsyncIterator[tuple[httpx.AsyncClient,
             sock.close()
 
 
+@pytest.mark.parametrize("merge_failures", [0, 1, 2])
 async def test_worker_pipeline(
     api: tuple[httpx.AsyncClient, APIServer],
     nats_server: NatsServer,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    merge_failures: int,
 ):
     client, api_server = api
     input_audio = b"original audio"
@@ -74,6 +78,7 @@ async def test_worker_pipeline(
         "timestamps": [0.0, 1.0],
     }
     calls = []
+    merge_attempts = []
     converted = asyncio.Event()
 
     def fake_convert(src: str, dst: str) -> None:
@@ -88,6 +93,12 @@ async def test_worker_pipeline(
         assert Path(path).read_bytes() == converted_audio
         calls.append("transcribe")
         return transcription
+
+    def make_result(words):
+        merge_attempts.append(1)
+        if len(merge_attempts) <= merge_failures:
+            raise RuntimeError("result merge failed")
+        return make_lattice(words)
 
     original_convert = ConvertWorker._convert
 
@@ -105,6 +116,19 @@ async def test_worker_pipeline(
 
         async def _process(self, job) -> dict:
             await asyncio.wait_for(converted.wait(), timeout=10)
+            # Let result-making acknowledge the transcription-only notification first.
+            async with asyncio.timeout(10):
+                while True:
+                    try:
+                        info = await self.nats.js.consumer_info(
+                            StreamName.JOBS.value, WorkerName.RESULT_MAKE.value
+                        )
+                    except NotFoundError:
+                        await asyncio.sleep(0.01)
+                        continue
+                    if info.ack_floor.consumer_seq >= 1:
+                        break
+                    await asyncio.sleep(0.01)
             async with self.nats.temp_audio(job.id, AUDIO_16k_NAME) as audio_path:
                 assert audio_path.read_bytes() == converted_audio
             calls.append("diarize")
@@ -121,6 +145,7 @@ async def test_worker_pipeline(
     monkeypatch.setattr(
         "worker.transcriber_worker.ZipformerSSLTranscriber.transcribe", fake_transcribe
     )
+    monkeypatch.setattr("worker.result_make_worker.make_lattice", make_result)
     monkeypatch.setitem(WORKERS, WorkerName.DIARIZE, FakeDiarizationWorker)
 
     stop_events = []
@@ -132,7 +157,7 @@ async def test_worker_pipeline(
     worker = WorkerApp(
         WorkerSettings(
             nats=NatsSettings(url=nats_server.url),
-            worker=WorkerConfig(max_redeliver=1),
+            worker=WorkerConfig(max_redeliver=2, retry_delay=0),
         )
     )
     worker_task = asyncio.create_task(worker.start())
@@ -153,25 +178,62 @@ async def test_worker_pipeline(
                 response = await client.get(f"/tr01/status.service/status/{job_id}")
                 assert response.status_code == 200
                 status = response.json()
-                assert not status["errorCode"], status
-                if status["status"] == JobStatus.COMPLETED.value:
+                if status["status"] == JobStatus.COMPLETED.value or status["errorCode"]:
                     break
                 await asyncio.sleep(0.05)
 
-        assert status["progress"] == 100
-        assert status["recognizedText"] == transcription["text"]
-        assert set(status["avResults"]) == {
-            Results.RESULT_FINAL_TXT.value,
-            Results.LATTICE_RESULT.value,
-        }
         assert sorted(calls) == ["convert", "diarize", "transcribe"]
+        assert len(merge_attempts) == min(merge_failures + 1, 2)
+        expected_deliveries = 1 + len(merge_attempts)
+        async with asyncio.timeout(5):
+            while True:
+                info = await api_server.nats.js.consumer_info(
+                    StreamName.JOBS.value, WorkerName.RESULT_MAKE.value
+                )
+                if info.ack_floor.consumer_seq >= expected_deliveries:
+                    break
+                await asyncio.sleep(0.01)
+        assert info.delivered.consumer_seq == expected_deliveries
+        assert info.num_ack_pending == 0
         result_url = f"/tr01/result.service/result/{job_id}"
-        response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
-        assert response.status_code == 200
-        assert response.text == "hello world"
-        response = await client.get(f"{result_url}/{Results.LATTICE_RESULT.value}")
-        assert response.status_code == 200
-        assert response.text == "# 1 S0000\n1 0 1 hello\n1 1 2 world\n"
+        if merge_failures < 2:
+            assert status["status"] == JobStatus.COMPLETED.value
+            assert not status["errorCode"]
+            assert status["progress"] == 100
+            assert status["recognizedText"] == transcription["text"]
+            assert set(status["avResults"]) == {
+                Results.RESULT_FINAL_TXT.value,
+                Results.LATTICE_RESULT.value,
+            }
+            response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
+            assert response.status_code == 200
+            assert response.text == "hello world"
+            response = await client.get(f"{result_url}/{Results.LATTICE_RESULT.value}")
+            assert response.status_code == 200
+            assert response.text == "# 1 S0000\n1 0 1 hello\n1 1 2 world\n"
+        else:
+            assert status["status"] == JobStatus.TR_RESULT_MAKE.value
+            assert status["errorCode"] == "SERVICE_ERROR"
+            assert "result merge failed" in status["error"]
+            response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
+            assert response.status_code == 404
+            await api_server.nats.publish(QueueName.RESULT_MAKE, job_id)
+            async with asyncio.timeout(5):
+                while True:
+                    info = await api_server.nats.js.consumer_info(
+                        StreamName.JOBS.value, WorkerName.RESULT_MAKE.value
+                    )
+                    if info.ack_floor.consumer_seq >= expected_deliveries + 1:
+                        break
+                    await asyncio.sleep(0.01)
+            response = await client.get(f"/tr01/status.service/status/{job_id}")
+            assert response.json()["status"] == JobStatus.COMPLETED.value
+            assert not response.json()["errorCode"]
+            assert len(merge_attempts) == 3
+            response = await client.get(f"{result_url}/{Results.RESULT_FINAL_TXT.value}")
+            assert response.status_code == 200
+            assert response.text == "hello world"
+
         assert await api_server.nats.get_txt(job_id, Results.DIARIZATION_RTTM) == rttm
     finally:
         if stop_events:

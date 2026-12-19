@@ -368,7 +368,7 @@ class NatsQueue(LoggerMixin):
             raise e
 
     async def set_job_error(self, job_id: str, error_str: str):
-        """Set job status to SERVICE_ERROR in NATS.
+        """Set the job error code without changing its processing status.
 
         Args:
             job_id: Job ID
