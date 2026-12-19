@@ -38,7 +38,7 @@ def job_key(job_id):
     Returns:
         Key string
     """
-    return f"{job_id}/{KVKeys.JOB}"
+    return f"{job_id}/{KVKeys.JOB.value}"
 
 
 class NatsQueue(LoggerMixin):

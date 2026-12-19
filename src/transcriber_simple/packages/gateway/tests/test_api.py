@@ -1,291 +1,169 @@
-"""Tests for API endpoints."""
+"""HTTP integration tests against a real API server and NATS."""
 
-from io import BytesIO
-from unittest.mock import AsyncMock, MagicMock, patch
+import asyncio
+import socket
+from collections.abc import AsyncIterator
 
+import httpx
 import pytest
-from common.models import JobStatus, Results, TranscriptionJob
-from fastapi.testclient import TestClient
+import pytest_asyncio
+import uvicorn
+from common.config import NatsSettings
+from common.models import JobStatus, KVKeys, QueueName, Results, StreamName
+from common.nats_queue import NatsQueue, audio_key
 from gateway.api import APIServer
 from gateway.config import Settings
+from nats.js.errors import KeyNotFoundError, ObjectNotFoundError
+from pytest_nats import GitHub, NatsServer, nats_server_fixture
+
+nats_server = nats_server_fixture(GitHub("2.12.15"), jetstream=True)
 
 
-@pytest.fixture
-def api_server():
-    """Create API server for testing."""
-    settings = Settings()
-
-    server = APIServer(settings=settings)
-    server.job_manager = MagicMock()
-    server.file_handler = MagicMock()
-    # Make async methods async-aware
-    server.file_handler.save_file_stream = AsyncMock()
-    return server
+@pytest_asyncio.fixture
+async def queue(nats_server: NatsServer) -> AsyncIterator[NatsQueue]:
+    queue = NatsQueue(NatsSettings(url=nats_server.url))
+    try:
+        await queue.startup()
+        yield queue
+    finally:
+        await queue.close()
 
 
-@pytest.fixture
-def api_server_with_real_file_handler():
-    """Create API server with real file handler for validation testing."""
-    settings = Settings()
-    server = APIServer(settings=settings)
-    server.job_manager = MagicMock()
-    # Keep real file_handler for validation tests
-    return server
+@pytest_asyncio.fixture
+async def client(nats_server: NatsServer) -> AsyncIterator[httpx.AsyncClient]:
+    app = APIServer(Settings(nats=NatsSettings(url=nats_server.url))).get_app()
+    server = uvicorn.Server(uvicorn.Config(app, log_level="error", lifespan="on"))
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    port = sock.getsockname()[1]
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    try:
+        async with asyncio.timeout(10):
+            while not server.started:
+                if task.done():
+                    await task
+                    raise RuntimeError("API server exited before starting")
+                await asyncio.sleep(0.01)
+        async with httpx.AsyncClient(
+            base_url=f"http://127.0.0.1:{port}", trust_env=False, timeout=5
+        ) as client:
+            yield client
+    finally:
+        server.should_exit = True
+        try:
+            await asyncio.wait_for(task, timeout=10)
+        finally:
+            sock.close()
 
 
-@pytest.fixture
-def client(api_server):
-    """Create test client."""
-    return TestClient(api_server.get_app())
+async def test_health(client: httpx.AsyncClient):
+    response = await client.get("/tr01/transcriber/live")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "healthy", "nats": "connected"}
 
 
-@pytest.fixture
-def client_with_real_file_handler(api_server_with_real_file_handler):
-    """Create test client with real file handler."""
-    return TestClient(api_server_with_real_file_handler.get_app())
+async def test_upload_and_status(client: httpx.AsyncClient, queue: NatsQueue):
+    audio = b"audio file content"
+    response = await client.post(
+        "/tr01/transcriber/upload",
+        data={"recognizer": "ben", "numberOfSpeakers": "1"},
+        files={"file": ("test.wav", audio, "audio/wav")},
+    )
+
+    assert response.status_code == 202
+    job_id = response.json()["id"]
+    assert job_id
+    job = await queue.get_job(job_id)
+    assert job is not None
+    assert job.status == JobStatus.UPLOADED
+    assert job.file == "audio.wav"
+    assert job.params == {
+        "original_file": "test.wav",
+        "recognizer": "ben",
+        "number_of_speakers": 1,
+    }
+    stored_audio = await queue.audio_store.get(audio_key(job_id, job.file))
+    assert stored_audio.data == audio
+    subscription = await queue.pull_subscribe(StreamName.JOBS, QueueName.START, "test")
+    try:
+        messages = await subscription.fetch(1, timeout=2)
+        assert messages[0].data.decode() == job_id
+        await messages[0].ack()
+    finally:
+        await subscription.unsubscribe()
+
+    response = await client.get(f"/tr01/status.service/status/{job_id}")
+    assert response.status_code == 200
+    assert response.json()["id"] == job_id
+    assert response.json()["status"] == JobStatus.UPLOADED.value
+    assert response.json()["progress"] == 10
 
 
-def test_shutdown_closes_job_manager(api_server):
-    """Test API shutdown closes its Redis-backed job manager."""
-    job_manager = MagicMock()
-    with (
-        patch("gateway.api.JobManager", return_value=job_manager),
-        TestClient(api_server.get_app()),
-    ):
-        pass
-
-    job_manager.close.assert_called_once_with()
-
-
-class TestUploadEndpoint:
-    """Tests for file upload endpoint."""
-
-    def test_upload_success(self, client, api_server):
-        """Test successful file upload."""
-        api_server.file_handler.save_file_stream = AsyncMock(
-            return_value="/uploads/some-id/audio.wav"
-        )
-
-        file_content = b"audio file content"
-        response = client.post(
-            "/tr01/transcriber/upload",
-            files={"file": ("test.wav", BytesIO(file_content))},
-        )
-
-        assert response.status_code == 202
-        data = response.json()
-        assert "id" in data
-        assert isinstance(data["id"], str)
-        assert len(data["id"]) > 0
-
-    def test_upload_with_parameters(self, client, api_server):
-        """Test file upload with recognizer and numberOfSpeakers parameters."""
-        api_server.file_handler.save_file_stream = AsyncMock(
-            return_value="/uploads/some-id/audio.wav"
-        )
-
-        file_content = b"audio file content"
-        response = client.post(
-            "/tr01/transcriber/upload",
-            data={"recognizer": "ben", "numberOfSpeakers": "1"},
-            files={"file": ("test.wav", BytesIO(file_content))},
-        )
-
-        assert response.status_code == 202
-        data = response.json()
-        assert "id" in data
-        assert isinstance(data["id"], str)
-        # Verify parameters were passed to enqueue_transcribe
-        call_kwargs = api_server.job_manager.enqueue_transcribe.call_args[1]
-        assert call_kwargs["params"]["recognizer"] == "ben"
-        assert call_kwargs["params"]["numberOfSpeakers"] == 1
-
-    @pytest.mark.skip(reason="very long")
-    def test_upload_file_too_large(
-        self, client_with_real_file_handler, api_server_with_real_file_handler
-    ):
-        """Test upload with file exceeding max size."""
-        api_server_with_real_file_handler.job_manager.enqueue_transcribe = MagicMock(
-            return_value="test-job-id-large"
-        )
-
-        # Create a file larger than default max (500MB)
-        large_content = b"x" * (600 * 1024 * 1024)
-
-        response = client_with_real_file_handler.post(
-            "/tr01/transcriber/upload",
-            files={"file": ("large.wav", BytesIO(large_content))},
-        )
-
-        assert response.status_code == 413
-
-    def test_upload_unsupported_format(
-        self, client_with_real_file_handler, api_server_with_real_file_handler
-    ):
-        """Test upload with unsupported file format."""
-        api_server_with_real_file_handler.job_manager.enqueue_transcribe = MagicMock(
-            return_value="test-job-id-fmt"
-        )
-
-        response = client_with_real_file_handler.post(
-            "/tr01/transcriber/upload",
-            files={"file": ("test.txt", BytesIO(b"text content"))},
-        )
-
-        assert response.status_code == 400
+@pytest.mark.parametrize(
+    ("filename", "content"),
+    [("test.txt", b"unsupported"), ("test.wav", b"")],
+)
+async def test_upload_rejects_invalid_files(client: httpx.AsyncClient, filename, content):
+    response = await client.post(
+        "/tr01/transcriber/upload",
+        files={"file": (filename, content)},
+    )
+    assert response.status_code == 400
 
 
-class TestStatusEndpoint:
-    """Tests for status endpoint."""
-
-    def test_status_success(self, client, api_server):
-        """Test successful status check."""
-        api_server.job_manager.get_job = MagicMock(
-            return_value=TranscriptionJob(
-                id="test-job-id",
-                status=JobStatus.TR_TRANSCRIPTION,
-                progress=50,
-                error=None,
-                error_code=None,
-                file_path="/uploads/audio.wav",
-                started_at=None,
-                status_at=None,
-                result=None,
-                available_results=[],
-                metadata={},
-            )
-        )
-
-        response = client.get("/tr01/status.service/status/test-job-id")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["id"] == "test-job-id"
-        assert data["status"] == "Transcription"
-        assert data["avResults"] == []
-        assert data["progress"] == 50
-
-    def test_status_job_not_found(self, client, api_server):
-        """Test status check for non-existent job."""
-        api_server.job_manager.get_job = MagicMock(return_value=None)
-
-        response = client.get("/tr01/status.service/status/nonexistent")
-
-        assert response.status_code == 404
+async def test_status_job_not_found(client: httpx.AsyncClient):
+    response = await client.get("/tr01/status.service/status/nonexistent")
+    assert response.status_code == 404
 
 
-class TestResultEndpoint:
-    """Tests for result endpoint."""
+async def test_result_file(client: httpx.AsyncClient, queue: NatsQueue):
+    response = await client.post(
+        "/tr01/transcriber/upload",
+        files={"file": ("test.wav", b"audio")},
+    )
+    assert response.status_code == 202
+    job_id = response.json()["id"]
+    result_url = f"/tr01/result.service/result/{job_id}/{Results.RESULT_FINAL_TXT.value}"
 
-    def test_result_success(self, client, api_server):
-        """Test successful result retrieval."""
-        api_server.job_manager.get_job = MagicMock(
-            return_value=MagicMock(
-                job_id="test-job-id",
-                status=JobStatus.COMPLETED,
-                result="Transcribed text",
-                available_results=[Results.RESULT_FINAL_TXT.value],
-                error=None,
-            )
-        )
+    assert (await client.get(result_url)).status_code == 404
+    job = await queue.get_job(job_id)
+    assert job is not None
+    job.status = JobStatus.COMPLETED
+    job.available_results = [Results.RESULT_FINAL_TXT.value]
+    await queue.update_job(job)
+    assert (await client.get(result_url)).status_code == 404
+    await queue.save_result_file("Transcribed text", job_id, Results.RESULT_FINAL_TXT)
 
-        response = client.get(
-            f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}"
-        )
-
-        assert response.status_code == 200
-        data = response.text
-        assert data == "Transcribed text"
-
-    def test_result_job_not_found(self, client, api_server):
-        """Test result retrieval for non-existent job."""
-        api_server.job_manager.get_job = MagicMock(return_value=None)
-
-        response = client.get(
-            f"/tr01/result.service/result/nonexistent/{Results.RESULT_FINAL_TXT.value}"
-        )
-
-        assert response.status_code == 404
-
-    def test_result_not_found_file(self, client, api_server):
-        """Test successful result retrieval."""
-        api_server.job_manager.get_job = MagicMock(
-            return_value=MagicMock(
-                job_id="test-job-id",
-                status=JobStatus.COMPLETED,
-                result="Transcribed text",
-                available_results=[Results.RESULT_FINAL_TXT.value],
-                error=None,
-            )
-        )
-
-        response = client.get(
-            f"/tr01/result.service/result/test-job-id/{Results.RESULT_TXT.value}"
-        )
-
-        assert response.status_code == 404
-
-    def test_result_job_not_completed(self, client, api_server):
-        """Test result retrieval for non-completed job."""
-        api_server.job_manager.get_job = MagicMock(
-            return_value=MagicMock(
-                job_id="test-job-id",
-                status=JobStatus.TR_TRANSCRIPTION,
-                result=None,
-                available_results=[],
-                error=None,
-            )
-        )
-
-        response = client.get(
-            f"/tr01/result.service/result/test-job-id/{Results.RESULT_FINAL_TXT.value}"
-        )
-
-        assert response.status_code == 404
+    response = await client.get(result_url)
+    assert response.status_code == 200
+    assert response.text == "Transcribed text"
+    assert response.headers["content-type"].startswith("text/plain")
+    missing_job = f"/tr01/result.service/result/missing/{Results.RESULT_TXT.value}"
+    missing_result = f"/tr01/result.service/result/{job_id}/{Results.RESULT_TXT.value}"
+    assert (await client.get(missing_job)).status_code == 404
+    assert (await client.get(missing_result)).status_code == 404
 
 
-class TestCleanEndpoint:
-    """Tests for cleanup endpoint."""
+async def test_clean_job(client: httpx.AsyncClient, queue: NatsQueue):
+    response = await client.post(
+        "/tr01/transcriber/upload",
+        files={"file": ("test.wav", b"audio")},
+    )
+    assert response.status_code == 202
+    job_id = response.json()["id"]
+    await queue.save_result_file("result", job_id, Results.RESULT_TXT)
+    ready_key = f"{job_id}/{KVKeys.RESULT_READY.value}"
+    await queue.jobs_kv.create(ready_key, b"1")
 
-    def test_clean_all_jobs(self, client, api_server):
-        """Test cleaning all jobs."""
-        api_server.job_manager.get_job = MagicMock(
-            return_value=TranscriptionJob(
-                id="test-job-id",
-                status=JobStatus.COMPLETED,
-            )
-        )
-        api_server.job_manager.enqueue_delete = MagicMock(return_value=None)
-
-        response = client.delete("/tr01/clean.service/test-job-id")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["cleaned_count"] == 1
-
-
-class TestHealthEndpoint:
-    """Tests for health check endpoint."""
-
-    def test_health_check_healthy(self, client, api_server):
-        """Test health check when service is healthy."""
-        api_server.job_manager.redis_conn = MagicMock()
-        api_server.job_manager.redis_conn.ping = MagicMock()
-
-        response = client.get("/tr01/transcriber/live")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "healthy"
-        assert data["redis"] == "connected"
-
-    def test_health_check_unhealthy(self, client, api_server):
-        """Test health check when Redis is unavailable."""
-        api_server.job_manager = None
-
-        response = client.get("/tr01/transcriber/live")
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["status"] == "initializing"
-        assert data["redis"] == "not_connected"
+    response = await client.delete(f"/tr01/clean.service/{job_id}")
+    assert response.status_code == 200
+    assert response.json() == "OK"
+    assert await queue.get_job(job_id) is None
+    assert not await queue.result_exists(job_id, Results.RESULT_TXT)
+    with pytest.raises(ObjectNotFoundError):
+        await queue.audio_store.get(audio_key(job_id, "audio.wav"))
+    with pytest.raises(KeyNotFoundError):
+        await queue.jobs_kv.get(ready_key)
+    assert (await client.get(f"/tr01/status.service/status/{job_id}")).status_code == 404
