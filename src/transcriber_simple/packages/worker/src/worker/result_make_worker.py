@@ -3,6 +3,7 @@
 import json
 from dataclasses import dataclass
 
+import httpx
 from common.exceptions import JobProcessingError
 from common.logging_config import get_logger
 from common.models import (
@@ -19,6 +20,8 @@ from common.worker.config import Settings
 from nats.js.errors import KeyWrongLastSequenceError
 from zipformer_lt.asr import Transcription
 
+from worker.number_normalizer import NormalizationResult, NumberNormalizer
+
 logger = get_logger(__name__)
 
 
@@ -28,6 +31,52 @@ class SpeakerWord:
     start: float
     end: float
     speaker: str  # "S0000", "S0001", ...
+
+
+@dataclass(frozen=True)
+class Speakers:
+    speaker: str  # "S0000", "S0001", ...
+    words: list[SpeakerWord]
+
+
+def add_numbers_to_speakers(
+    speakers: list[Speakers], norm_result: list[NormalizationResult]
+) -> list[Speakers]:
+    if len(speakers) != len(norm_result):
+        raise ValueError(
+            f"Speakers and normalization results length mismatch: {len(speakers)} vs {len(norm_result)}"
+        )
+    res = []
+    for i, (speaker, norm) in enumerate(zip(speakers, norm_result)):
+        words = {i: word for i, word in enumerate(speaker.words)}
+        res_words = []
+        for span in norm.spans:
+            from_ = span.start
+            to_ = span.end
+            if from_ < 0 or to_ >= len(speaker.words):
+                raise ValueError(
+                    f"Normalization span out of bounds for speaker {speaker.speaker}: {from_}-{to_} vs {len(speaker.words)}"
+                )
+            wf = words[from_]
+            we = words[to_]
+            res_words.append(SpeakerWord(span.text, wf.start, we.end, speaker.speaker))
+        res.append(Speakers(speaker.speaker, res_words))
+    return res
+
+
+def prepare_number_normalize_inputs(speakers: list[Speakers]) -> list[str]:
+    res = []
+    for sp in speakers:
+        res.append(" ".join(w.word for w in sp.words))
+    return res
+
+
+def make_text(speakers: list[Speakers]) -> str:
+    """Make text from speakers."""
+    lines = []
+    for sp in speakers:
+        lines.append(" ".join(w.word for w in sp.words))
+    return "\n".join(lines).strip()
 
 
 class ResultMakeWorker(BaseWorker):
@@ -50,10 +99,8 @@ class ResultMakeWorker(BaseWorker):
             name: Name of the worker
         """
         # Initialize components once in constructor
+        self.normalizer = NumberNormalizer(settings.worker.invnorm_url)
         super().__init__(settings, nats_, name)
-
-    async def initialize(self):
-        pass
 
     async def _process(self, job: TranscriptionJob) -> dict:
         """Process a transcription job from the queue.
@@ -106,11 +153,18 @@ class ResultMakeWorker(BaseWorker):
             duration_str = await self.nats.get_txt(job.id, Results.DURATION_TXT)
             duration = float(duration_str) if duration_str else None
 
-            words = make_speaker_words(result, duration, speakers_str)
+            speakers = make_speaker_words(result, duration, speakers_str)
 
-            lattice_result = make_lattice(words)
+            texts = prepare_number_normalize_inputs(speakers)
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                norm_result = await self.normalizer.normalize(
+                    client,
+                    texts=texts,
+                )
+            speakers = add_numbers_to_speakers(speakers, norm_result)
 
-            text = result.get("text", "")
+            text = make_text(speakers)
+            lattice_result = make_lattice(speakers)
 
             await self.nats.save_result_file(text, job.id, Results.RESULT_FINAL_TXT)
             await self.nats.save_result_file(
@@ -138,47 +192,6 @@ class ResultMakeWorker(BaseWorker):
                 await self.nats.jobs_kv.delete(ready_key, last=ready_revision)
 
 
-# def make_lattice(data: Transcription, duration: float | None) -> str:
-#     """
-#         Convert transcription data to lattice format.
-#         Args:
-#             data: Transcription data containing tokens and timestamps
-#             duration: Duration of the audio file in seconds
-#
-#         Returns:
-#             Lattice formatted string
-#
-#     # 1 S0000
-#     1 0 0.6 piktžolės
-#     1 0.6 0.76 ir
-#     1 0.76 1.4 nesėtos
-#     1 1.4 1.8 auga
-#     """
-#
-#     def fmt(x: float) -> str:
-#         return f"{round(x, 2):g}"
-#
-#     tokens, stamps = data.get("tokens"), data.get("timestamps")
-#     speaker = "S0000"
-#     lines = [f"# 1 {speaker}"]
-#     if tokens is None or stamps is None:
-#         return "\n".join(lines) + "\n"
-#
-#     words = []  # [text, start]
-#     for tok, ts in zip(tokens, stamps):
-#         if tok.startswith(" ") or not words:
-#             words.append([tok.strip(), ts])
-#         else:
-#             words[-1][0] += tok
-#
-#     last_end = duration if duration is not None else stamps[-1] + 0.5
-#     lines = [f"# 1 {speaker}"]
-#     for i, (w, start) in enumerate(words):
-#         end = words[i + 1][1] if i + 1 < len(words) else last_end
-#         lines.append(f"1 {fmt(start)} {fmt(end)} {w}")
-#     return "\n".join(lines) + "\n"
-
-
 def parse_rttm(text: str) -> list[tuple[float, float, str]]:
     """Return sorted (start, end, speaker) segments."""
     segs = []
@@ -192,13 +205,30 @@ def parse_rttm(text: str) -> list[tuple[float, float, str]]:
     return segs
 
 
+def split_into_speakers(result: list[SpeakerWord]) -> list[Speakers]:
+    """Split words into speakers."""
+    if not result:
+        return []
+    speakers = []
+    current_speaker = result[0].speaker
+    current_words = []
+    for w in result:
+        if w.speaker != current_speaker:
+            speakers.append(Speakers(current_speaker, current_words))
+            current_speaker = w.speaker
+            current_words = []
+        current_words.append(w)
+    speakers.append(Speakers(current_speaker, current_words))
+    return speakers
+
+
 def make_speaker_words(
     data: Transcription,
     duration: float | None,
     rttm: str | None,
-) -> list[SpeakerWord]:
+) -> list[Speakers]:
     tokens, stamps = data.get("tokens"), data.get("timestamps")
-    if tokens is None or stamps is None:
+    if not tokens or not stamps:
         return []
 
     # tokens -> words: a token starting with a space begins a new word
@@ -225,7 +255,8 @@ def make_speaker_words(
     for i, (w, start) in enumerate(words):
         end = words[i + 1][1] if i + 1 < len(words) else last_end
         result.append(SpeakerWord(w, start, end, name(pick_speaker(segs, start, end))))
-    return result
+
+    return split_into_speakers(result)
 
 
 def pick_speaker(segs, start: float, end: float) -> str | None:
@@ -248,16 +279,15 @@ def pick_speaker(segs, start: float, end: float) -> str | None:
     )[2]
 
 
-def make_lattice(words: list[SpeakerWord]) -> str:
+def make_lattice(speakers: list[Speakers]) -> str:
     def fmt(x: float) -> str:
         return f"{round(x, 2):g}"
 
-    if not words:
+    if not speakers:
         return "# 1 S0000\n"
-    lines, current = [], None
-    for w in words:
-        if w.speaker != current:
-            lines.append(f"# 1 {w.speaker}")
-            current = w.speaker
-        lines.append(f"1 {fmt(w.start)} {fmt(w.end)} {w.word}")
+    lines = []
+    for sp in speakers:
+        lines.append(f"# 1 {sp.speaker}")
+        for w in sp.words:
+            lines.append(f"1 {fmt(w.start)} {fmt(w.end)} {w.word}")
     return "\n".join(lines) + "\n"

@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import socket
 import wave
 from collections.abc import AsyncIterator
@@ -23,6 +24,7 @@ from nats.js.errors import NotFoundError
 from pytest_nats import NatsServer
 from worker.app import WORKERS, WorkerApp
 from worker.convert_worker import ConvertWorker
+from worker.number_normalizer import NumberNormalizer
 from worker.result_make_worker import make_lattice
 
 
@@ -77,10 +79,21 @@ async def test_worker_pipeline(
     converted_audio = audio_buffer.getvalue()
     rttm = "SPEAKER audio 1 0.0 2.0 <NA> <NA> speaker1 <NA> <NA>\n"
     transcription = {
-        "text": "hello world",
-        "tokens": ["hello", " world"],
+        "text": "trys minutės",
+        "tokens": ["trys", " minutės"],
         "timestamps": [0.0, 1.0],
     }
+    normalize = [
+        {
+            "result": "3 min.",
+            "spans": [
+                {"from": 0, "text": "3", "to": 0},
+                {"from": 1, "text": "min.", "to": 1},
+            ],
+            "text": "trys minutės",
+        }
+    ]
+
     calls = []
     merge_attempts = []
     converted = asyncio.Event()
@@ -103,6 +116,20 @@ async def test_worker_pipeline(
         if len(merge_attempts) <= merge_failures:
             raise RuntimeError("result merge failed")
         return make_lattice(words)
+
+    original_normalize = NumberNormalizer.normalize
+
+    async def normalize_with_mock(self, client, texts):
+        def respond(request):
+            assert request.url.params["full"] == "1"
+            assert json.loads(request.content) == ["trys minutės"]
+            return httpx.Response(
+                200,
+                json=normalize,
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as mock:
+            return await original_normalize(self, mock, texts)
 
     original_convert = ConvertWorker._convert
 
@@ -150,6 +177,7 @@ async def test_worker_pipeline(
         "worker.transcriber_worker.ZipformerSSLTranscriber.transcribe", fake_transcribe
     )
     monkeypatch.setattr("worker.result_make_worker.make_lattice", make_result)
+    monkeypatch.setattr(NumberNormalizer, "normalize", normalize_with_mock)
     monkeypatch.setitem(WORKERS, WorkerName.DIARIZE, FakeDiarizationWorker)
 
     stop_events = []
@@ -163,7 +191,11 @@ async def test_worker_pipeline(
     worker = WorkerApp(
         WorkerSettings(
             nats=NatsSettings(url=nats_server.url),
-            worker=WorkerConfig(max_redeliver=2, retry_delay=0),
+            worker=WorkerConfig(
+                max_redeliver=2,
+                retry_delay=0,
+                invnorm_url="http://normalizer/invnorm_num",
+            ),
         )
     )
     worker_task = asyncio.create_task(worker.start())
@@ -206,7 +238,7 @@ async def test_worker_pipeline(
             assert status["status"] == JobStatus.COMPLETED.value
             assert not status["errorCode"]
             assert status["progress"] == 100
-            assert status["recognizedText"] == transcription["text"]
+            assert status["recognizedText"] == "3 min."
             assert set(status["avResults"]) == {
                 Results.RESULT_FINAL_TXT.value,
                 Results.LATTICE_RESULT.value,
@@ -215,10 +247,10 @@ async def test_worker_pipeline(
                 f"{result_url}/{Results.RESULT_FINAL_TXT.value}"
             )
             assert response.status_code == 200
-            assert response.text == "hello world"
+            assert response.text == "3 min."
             response = await client.get(f"{result_url}/{Results.LATTICE_RESULT.value}")
             assert response.status_code == 200
-            assert response.text == "# 1 S0000\n1 0 1 hello\n1 1 2 world\n"
+            assert response.text == "# 1 S0000\n1 0 1 3\n1 1 2 min.\n"
         else:
             assert status["status"] == JobStatus.TR_RESULT_MAKE.value
             assert status["errorCode"] == "SERVICE_ERROR"
@@ -244,7 +276,7 @@ async def test_worker_pipeline(
                 f"{result_url}/{Results.RESULT_FINAL_TXT.value}"
             )
             assert response.status_code == 200
-            assert response.text == "hello world"
+            assert response.text == "3 min."
 
         assert await api_server.nats.get_txt(job_id, Results.DIARIZATION_RTTM) == rttm
     finally:

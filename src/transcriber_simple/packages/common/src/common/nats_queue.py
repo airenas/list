@@ -300,9 +300,8 @@ class NatsQueue(LoggerMixin):
                 return None
             job_json = entry.value.decode()
         except KeyNotFoundError:
-            return None            
+            return None
         return TranscriptionJob.model_validate_json(job_json)
-        
 
     async def get_file(self, job_id, result: Results) -> bytes | None:
         try:

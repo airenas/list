@@ -1943,6 +1943,7 @@ version = "0.1.0"
 source = { editable = "packages/worker" }
 dependencies = [
     { name = "av" },
+    { name = "httpx" },
     { name = "onnxruntime" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1970,6 +1971,7 @@ dev = [
 requires-dist = [
     { name = "av", specifier = ">=19.0.2" },
     { name = "black", marker = "extra == 'dev'", specifier = ">=23.0.0" },
+    { name = "httpx", specifier = ">=0.25.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.6.0" },
     { name = "onnxruntime", specifier = ">=1.23.2" },
     { name = "pydantic", specifier = ">=2.0.0" },

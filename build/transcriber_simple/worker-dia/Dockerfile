@@ -63,8 +63,8 @@ WORKDIR /app
 COPY --from=builder /opt/python /opt/python
 COPY --from=builder /opt/venv   /opt/venv
 
-COPY src/transcriber_simple/packages/common  /app/common
-COPY src/transcriber_simple/packages/worker_dia /app/worker_dia
+COPY src/transcriber_simple/packages/common/src/common  /app/common
+COPY src/transcriber_simple/packages/worker_dia/src/worker_dia /app/worker_dia
 
 ARG BUILD_VERSION=dev
 ENV BUILD_VERSION=${BUILD_VERSION}
