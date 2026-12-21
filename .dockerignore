@@ -6,3 +6,5 @@ architecture/**
 ataskaitos/**
 deploy/vdu
 deploy/local/kaldi
+src/transcriber_simple/packages/worker_dia/.venv
+src/transcriber_simple/.venv
