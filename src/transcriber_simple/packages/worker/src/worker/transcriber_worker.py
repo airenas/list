@@ -1,21 +1,114 @@
 """Transcriber worker that processes transcription jobs from queue."""
 
-from pathlib import Path
+import asyncio
+import json
 
-import av
 import soundfile as sf
-from zipformer_lt.asr import Transcription
-
-from common.exceptions import JobProcessingError
-from common.file_handler import FileHandler
-from common.job_queue import JobManager
+import torch
 from common.logging_config import get_logger
-from common.models import JobStatus, Results, ErrorCode
-from worker.base_worker import BaseWorker
-from worker.config import Settings
-from worker.transcriber import ZipformerSSLTranscriber
+from common.models import (
+    AUDIO_16k_NAME,
+    JobStatus,
+    QueueName,
+    Results,
+    StreamName,
+    TranscriptionJob,
+)
+from common.nats_queue import NatsQueue
+from common.worker.base_worker import BaseWorker
+from common.worker.config import Settings
+
+from worker.transcription.transcriber import ZipformerSSLTranscriber
 
 logger = get_logger(__name__)
+
+
+class TranscriberWorker(BaseWorker):
+    """Worker that processes transcription jobs from Redis queue."""
+
+    def stream(self) -> StreamName:
+        return StreamName.JOBS
+
+    def queue(self) -> QueueName:
+        return QueueName.TRANSCRIBE
+
+    def __init__(
+        self, settings: Settings, nats_: NatsQueue, name: str = "transcriber-worker"
+    ):
+        """Initialize transcriber worker.
+
+        Args:
+            settings: Settings object containing configuration
+            nats_: NatsQueue object for NATS communication
+            name: Name of the worker
+        """
+        # Initialize components once in constructor
+        self.transcriber: ZipformerSSLTranscriber | None = None
+        super().__init__(settings, nats_, name)
+
+    async def initialize(self):
+        """Load the transcription model."""
+        self.logger.info(
+            "loading_transcription_model", model_path=self.settings.worker.model_path
+        )
+        self.transcriber = ZipformerSSLTranscriber(self.settings.worker.model_path)
+
+        self.logger.info("cuda", available=torch.cuda.is_available())
+        for name in ("model", "_model", "net"):  # guess the attribute name
+            m = getattr(self.transcriber.asr, name, None)
+            if isinstance(m, torch.nn.Module):
+                self.logger.info(
+                    "asr_device", attr=name, device=str(next(m.parameters()).device)
+                )
+                break
+
+        self.logger.info("transcription_model_loaded")
+
+    async def _process(self, job: TranscriptionJob) -> dict:
+        """Process a transcription job from the queue.
+
+        1. Gets the job file from Nats
+        3. Runs transcription
+        4. Saves results
+        5. Updates job status
+
+        Args:
+            job: Job to process
+
+        Returns:
+            Dictionary with result information
+
+        Raises:
+            Exception: If processing fails (will be caught by RQ)
+        """
+        await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 30)
+
+        async with self.nats.temp_audio(job.id, AUDIO_16k_NAME) as audio_path:
+            # file exists only inside this block
+            await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 35)
+            await self._transcribe(str(audio_path), job)
+        logger.info("transcription_job_completed", job_id=job.id)
+        return {"id": job.id}
+
+    async def _transcribe(self, file_path: str, job: TranscriptionJob) -> dict:
+        """Run transcription in a separate thread."""
+        logger.info("transcribing_audio_file", job_id=job.id, file_path=file_path)
+        # Get audio file path
+        # Perform transcription
+        logger.info("starting_transcription", job_id=job.id)
+        result = await asyncio.to_thread(self.transcriber.transcribe, file_path)
+        await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 70)
+
+        duration = get_duration(file_path)
+
+        await self.nats.save_result_file(
+            json.dumps(result), job.id, Results.TRANSCRIPTION_JSON
+        )
+        await self.nats.save_result_file(str(duration), job.id, Results.DURATION_TXT)
+
+        await self.nats.publish(QueueName.RESULT_MAKE, job.id)
+
+        return {}
 
 
 def get_duration(file_path):
@@ -26,218 +119,3 @@ def get_duration(file_path):
     except Exception as e:
         logger.error("error_getting_duration", file_path=file_path, error=str(e))
         return None
-
-
-def convert(
-    src: str,
-    dst: str,
-    sr: int = 16000,
-    codec: str = "pcm_s16le",
-    layout: str = "mono",
-    bit_rate: int | None = None,
-) -> None:
-    with av.open(src) as inp, av.open(
-        dst, "w"
-    ) as out:  # output format comes from the extension
-        out_stream = out.add_stream(codec, rate=sr, layout=layout)
-        if bit_rate:
-            out_stream.bit_rate = bit_rate
-
-        # the resampler converts to exactly what the encoder wants
-        resampler = av.AudioResampler(
-            format=out_stream.format.name,
-            layout=layout,
-            rate=sr,
-            frame_size=out_stream.frame_size
-            or 0,  # lossy codecs need fixed frame sizes
-        )
-
-        def encode(frames):
-            for f in frames:
-                for packet_ in out_stream.encode(f):
-                    out.mux(packet_)
-
-        for frame in inp.decode(audio=0):
-            frame.pts = None  # let the resampler/encoder assign timestamps
-            encode(resampler.resample(frame))
-        encode(resampler.resample(None))  # flush the resampler
-        for packet_ in out_stream.encode(None):  # flush the encoder
-            out.mux(packet_)
-
-
-class TranscriberWorker(BaseWorker):
-    """Worker that processes transcription jobs from Redis queue."""
-
-    def __init__(
-        self,
-        settings: Settings,
-        name: str = "transcribe-wrk",
-        queue_name: str = "transcribe",
-    ):
-        """Initialize transcriber worker.
-
-        Args:
-            settings: Settings object containing configuration
-            queue_name: Name of the queue to listen to
-        """
-        # Initialize components once in constructor
-        self.job_manager = JobManager(settings.redis, settings.job)
-        self.file_handler = FileHandler(settings.worker.upload_dir, settings.job)
-        self.transcriber = ZipformerSSLTranscriber(settings.worker.model_path)
-
-        # Pass the process method and settings to base worker
-        super().__init__(settings, name, queue_name, self._process_job)
-
-    def _process_job(self, job_id: str) -> dict:
-        """Process a transcription job from the queue.
-
-        This method is called by RQ workers. It:
-        1. Gets the job details from Redis
-        2. Loads the audio file
-        3. Runs transcription
-        4. Saves results
-        5. Updates job status
-
-        Args:
-            job_id: Job ID to process
-
-        Returns:
-            Dictionary with result information
-
-        Raises:
-            Exception: If processing fails (will be caught by RQ)
-        """
-        logger.info("processing_transcription_job", job_id=job_id)
-
-        def mark_job_error(job_id_: str, e_: Exception):
-            logger.error("job_processing_error", job_id=job_id_, error=str(e_))
-
-            try:
-                job = self.job_manager.get_job(job_id_)
-                if job:
-                    job.status = JobStatus.SERVICE_ERROR
-                    job.error = str(e_)
-                    job.error_code = ErrorCode.SERVICE_ERROR
-                    self.job_manager.update_job(job)
-                    self.job_manager.publish_job_update(job_id, job)
-            except Exception as update_error_:
-                logger.error(
-                    "failed_to_update_job_status",
-                    job_id=job_id,
-                    error=str(update_error_),
-                )
-
-        try:
-            # Get job details
-            job = self.job_manager.get_job(job_id)
-            if not job:
-                raise JobProcessingError(job_id, "Job not found in Redis")
-
-            def update_job_status(job_, status, progress):
-                job_.status = status
-                job_.progress = progress
-                job_.error = None
-                job_.error_code = None
-                self.job_manager.update_job(job_)
-                self.job_manager.publish_job_update(job_id, job_)
-                logger.info(
-                    "job_status_updated",
-                    job_id=job_id,
-                    status=status.value,
-                    progress=progress,
-                )
-                return job_
-
-            job.available_results = []
-            job = update_job_status(job, JobStatus.TR_TRANSCRIPTION, 10)
-
-            # Get audio file path
-            file_path = job.file_path
-            ext = Path(file_path).suffix.lower()
-            if ext not in [".wav", ".mp3"]:
-                wanted = file_path + ".wav"
-                logger.info(
-                    "converting_audio_file", job_id=job_id, from_ext=ext, to_ext=".wav"
-                )
-                convert(file_path, wanted)
-                file_path = wanted
-
-            job = update_job_status(job, JobStatus.TR_TRANSCRIPTION, 50)
-
-            logger.info("loading_audio_file", job_id=job_id, file_path=file_path)
-
-            # Perform transcription
-            logger.info("starting_transcription", job_id=job_id)
-            result = self.transcriber.transcribe(file_path)
-            logger.info("transcription_completed", job_id=job_id)
-
-            job = update_job_status(job, JobStatus.TR_RESULT_MAKE, 90)
-
-            # Update progress and result
-            job.status = JobStatus.COMPLETED
-            job.result = result.get("text")
-            duration = get_duration(file_path)
-            job.lattice_result = make_lattice(result, duration)
-            job.available_results = [
-                Results.RESULT_FINAL_TXT.value,
-                Results.LATTICE_RESULT.value,
-            ]
-            _ = update_job_status(job, JobStatus.COMPLETED, 100)
-
-            logger.info(
-                "job_completed",
-                job_id=job_id,
-                result_length=len(result) if result else 0,
-            )
-
-            return {
-                "job_id": job_id,
-            }
-
-        except JobProcessingError as e:
-            mark_job_error(job_id, e)
-            raise
-        except Exception as e:
-            mark_job_error(job_id, e)
-            raise JobProcessingError(job_id, str(e))
-
-
-def make_lattice(data: Transcription, duration: float | None) -> str:
-    """
-        Convert transcription data to lattice format.
-        Args:
-            data: Transcription data containing tokens and timestamps
-            duration: Duration of the audio file in seconds
-
-        Returns:
-            Lattice formatted string
-
-    # 1 S0000
-    1 0 0.6 piktžolės
-    1 0.6 0.76 ir
-    1 0.76 1.4 nesėtos
-    1 1.4 1.8 auga
-    """
-
-    def fmt(x: float) -> str:
-        return f"{round(x, 2):g}"
-
-    tokens, stamps = data.get("tokens"), data.get("timestamps")
-    speaker = "S0000"
-    lines = [f"# 1 {speaker}"]
-    if tokens is None or stamps is None:
-        return "\n".join(lines) + "\n"
-
-    words = []  # [text, start]
-    for tok, ts in zip(tokens, stamps):
-        if tok.startswith(" ") or not words:
-            words.append([tok.strip(), ts])
-        else:
-            words[-1][0] += tok
-
-    last_end = duration if duration is not None else stamps[-1] + 0.5
-    lines = [f"# 1 {speaker}"]
-    for i, (w, start) in enumerate(words):
-        end = words[i + 1][1] if i + 1 < len(words) else last_end
-        lines.append(f"1 {fmt(start)} {fmt(end)} {w}")
-    return "\n".join(lines) + "\n"

@@ -1,47 +1,37 @@
 services:
-  valkey:
-    image: valkey/valkey:9.2-alpine3.25
-    container_name: transcriber-valkey
-    command:
-      [
-        "valkey-server",
-        "--appendonly",
-        "yes",
-        "--appendfsync",
-        "everysec",
-        "--aof-use-rdb-preamble",
-        "yes",
-        "--save",
-        "900 1",
-        "--save",
-        "300 100",
-        "--save",
-        "60 10000",
-        "--dir",
-        "/data",
-        "--auto-aof-rewrite-percentage",
-        "100",
-        "--auto-aof-rewrite-min-size",
-        "64mb",
-      ]
+  nats:
+    image: nats:2.15-scratch
+    container_name: transcriber-nats
+    command: ["-c", "/etc/nats/nats.conf"]
     ports:
-      - "127.0.0.1:6379:6379"
+      - "127.0.0.1:4222:4222"
+    environment:
+      NATS_SERVER_NAME: ${NATS_SERVER_NAME}
+      NATS_MAX_CONNECTIONS: ${NATS_MAX_CONNECTIONS}
+      NATS_MAX_FILE_STORE: ${NATS_MAX_FILE_STORE}
+      NATS_MAX_MEMORY_STORE: ${NATS_MAX_MEMORY_STORE}
+      NATS_USER: ${NATS_USER}
+      NATS_PASS: ${NATS_PASS}
     volumes:
-      - valkey-data:/data
-    healthcheck:
-      test: ["CMD", "valkey-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-    stop_grace_period: 10s
-    restart: unless-stopped
+      - ./config/nats/nats.conf:/etc/nats/nats.conf:ro
+      - nats-data:/data  
+
+  nats-box:
+    image: natsio/nats-box:latest
+    profiles: [tools]
+    environment:
+      NATS_URL: nats://transcriber-nats:4222
+      NATS_USER: ${NATS_USER}
+      NATS_PASSWORD: ${NATS_PASS}
+    depends_on: [nats]      
 
   gateway:
     image: airenas/ts-gateway:dev
     container_name: transcriber-gateway
     environment:
-      SERVER_UPLOAD_DIR: /data
-      REDIS_HOST: transcriber-valkey
+      NATS_URL: nats://transcriber-nats:4222
+      NATS_USER: ${NATS_USER}
+      NATS_PASSWORD: ${NATS_PASS}
     ports:
       - "8030:8000"
     volumes:
@@ -53,17 +43,38 @@ services:
     container_name: transcriber-worker
     environment:
       WORKER_MODEL_PATH: /model
-      WORKER_WORKERS: 1
       WORKER_LOG_LEVEL: info
-      WORKER_UPLOAD_DIR: /data
-      REDIS_HOST: transcriber-valkey
+      WORKER_INVNORM_URL: http://invnorm-nums:3000/invnorm_num_list?full=1
+      NATS_URL: nats://transcriber-nats:4222
+      NATS_USER: ${NATS_USER}
+      NATS_PASSWORD: ${NATS_PASS}
     volumes:
       - transcriber-data:/data
       - model:/model
     restart: unless-stopped
 
+  worker-dia:
+    image: airenas/ts-worker-dia:dev
+    container_name: transcriber-worker-dia
+    environment:
+      DIARIZATION_MODEL_PATH: /model
+      DIARIZATION_DEVICE: cpu
+      WORKER_LOG_LEVEL: info
+      NATS_URL: nats://transcriber-nats:4222
+      NATS_USER: ${NATS_USER}
+      NATS_PASSWORD: ${NATS_PASS}
+    volumes:
+      - pyannote-model:/model
+    restart: unless-stopped
+
+  invnorm-nums:
+    image: intelektikalt/invnorm-nums:dev
+    ports:
+      - "3000:3000"
+    restart: on-failure
+
   model-sync:
-    image: airenas/mr-sync:dev
+    image: airenas/mr-sync:0.1.1
     environment:
       MR_BUCKET: ${MR_BUCKET}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
@@ -73,12 +84,27 @@ services:
     command: ["fetch", "${MODEL}", "/model"]
     volumes:
       - model:/model
+    restart: on-failure    
+
+  pyannote-model-sync:
+    image: airenas/mr-sync:0.1.1
+    environment:
+      MR_BUCKET: ${MR_BUCKET}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_REGION: ${AWS_REGION}
+      AWS_ENDPOINT_URL: ${AWS_ENDPOINT_URL}
+    command: ["fetch", "${PYANNOTE_MODEL}", "/model"]
+    volumes:
+      - pyannote-model:/model
     restart: on-failure
 
 volumes:
-  valkey-data:
-    driver: local
   transcriber-data:
     driver: local
   model:
+    driver: local
+  pyannote-model:
+    driver: local
+  nats-data:
     driver: local

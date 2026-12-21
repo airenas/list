@@ -1,9 +1,21 @@
 """Configuration management with validation."""
 
-from pydantic import Field, field_validator, ConfigDict
+from enum import Enum
+
+from pydantic import ConfigDict, Field, field_validator
 from pydantic_settings import BaseSettings
 
-from common.config import RedisSettings, JobSettings
+from common.config import NatsSettings
+
+
+class WorkerName(str, Enum):
+    """Job queue enumeration."""
+
+    START = "start-worker"
+    CONVERT = "convert-worker"
+    TRANSCRIBER = "transcriber-worker"
+    DIARIZE = "diarization-worker"
+    RESULT_MAKE = "result-make-worker"
 
 
 class WorkerSettings(BaseSettings):
@@ -12,8 +24,14 @@ class WorkerSettings(BaseSettings):
     model_path: str = Field(default="./zipformer", description="Model path")
     log_level: str = Field(default="info", description="Logging level")
     workers: int = Field(default=2, description="Number of worker processes")
-    upload_dir: str = Field(default="./uploads", description="Upload directory")
     torch_threads: int = Field(default=6, description="Number of threads for Torch")
+    max_redeliver: int = Field(
+        default=4, description="Max redelivery attempts for NATS"
+    )
+    retry_delay: int = Field(default=15, description="Retry delay in seconds for NATS")
+    invnorm_url: str | None = Field(
+        default=None, description="Number normalization service endpoint URL"
+    )
 
     @field_validator("log_level")
     @classmethod
@@ -29,5 +47,4 @@ class WorkerSettings(BaseSettings):
 
 class Settings(BaseSettings):
     worker: WorkerSettings = Field(default_factory=WorkerSettings)
-    redis: RedisSettings = Field(default_factory=RedisSettings)
-    job: JobSettings = Field(default_factory=JobSettings)
+    nats: NatsSettings = Field(default_factory=NatsSettings)

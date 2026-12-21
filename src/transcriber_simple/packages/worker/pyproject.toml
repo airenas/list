@@ -9,10 +9,10 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "transcriber-simple-common",
-    "redis>=5.0.0",
     "pydantic>=2.0.0",
     "pydantic-settings>=2.0.0",
     "python-dotenv>=1.0.0",
+    "httpx>=0.25.0",
     "structlog>=24.0.0",
     "tenacity>=8.2.0",
     "zipformer-lt",
@@ -41,4 +41,11 @@ build-backend = "hatchling.build"
 packages = ["src/worker"]
 
 [tool.uv.sources]
+# torch = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
+# torchaudio = [{ index = "pytorch-cu126", marker = "sys_platform == 'linux'" }]
 zipformer-lt = { git = "https://github.com/airenas/OmnivoiceLT.git", subdirectory = "asr/skriptai/zipformer_lt", branch = "main" }
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true

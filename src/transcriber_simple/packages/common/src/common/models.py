@@ -2,9 +2,15 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Optional
 
 from pydantic import BaseModel, Field, field_validator
+
+AUDIO_16k_NAME = "audio.16k.wav"
+
+
+class ParamNames(str, Enum):
+    NUMBER_OF_SPEAKERS = "number_of_speakers"
+    RECOGNIZER = "recognizer"
 
 
 class Results(str, Enum):
@@ -13,6 +19,16 @@ class Results(str, Enum):
     RESULT_TXT = "result.txt"
     RESULT_FINAL_TXT = "resultFinal.txt"
     LATTICE_RESULT = "lat.restored.txt"
+    TRANSCRIPTION_JSON = "transcription.json"
+    DIARIZATION_RTTM = "diarization.rttm"
+    DURATION_TXT = "duration.txt"
+
+
+class KVKeys(str, Enum):
+    """Key-Value store keys enumeration."""
+
+    JOB = "job"
+    RESULT_READY = "result-ready"
 
 
 class JobStatus(str, Enum):
@@ -24,6 +40,27 @@ class JobStatus(str, Enum):
     TR_RESULT_MAKE = "ResultMake"
     COMPLETED = "COMPLETED"
     SERVICE_ERROR = "SERVICE_ERROR"
+
+
+class QueueName(str, Enum):
+    """Job queue enumeration."""
+
+    START = "jobs.start"
+    CONVERT = "jobs.convert"
+    DIARIZE = "jobs.diarize"
+    TRANSCRIBE = "jobs.transcribe"
+    RESULT_MAKE = "jobs.result_make"
+
+    @classmethod
+    def all(cls) -> list[str]:
+        """Return all queue names."""
+        res = [cls.TRANSCRIBE, cls.START, cls.DIARIZE, cls.RESULT_MAKE, cls.CONVERT]
+        return [v.value for v in res]
+
+
+class StreamName(str, Enum):
+    JOBS = "JOBS"
+    ADVISORIES = "ADVISORIES"
 
 
 class ErrorCode(str, Enum):
@@ -38,26 +75,22 @@ class TranscriptionJob(BaseModel):
 
     id: str = Field(..., description="Unique job identifier")
     status: JobStatus = Field(..., description="Current job status")
-    started_at: Optional[datetime] = Field(None, description="Job start timestamp")
-    status_at: Optional[datetime] = Field(None, description="Job status timestamp")
-    progress: Optional[int] = Field(None, description="Progress percentage")
-    result: Optional[str] = Field(None, description="Transcription result")
-    lattice_result: Optional[str] = Field(
-        None, description="Transcription lattice result"
-    )
-    available_results: Optional[list[str]] = Field(
+    started_at: datetime | None = Field(None, description="Job start timestamp")
+    status_at: datetime | None = Field(None, description="Job status timestamp")
+    progress: int | None = Field(None, description="Progress percentage")
+    text: str | None = Field(None, description="Transcription result")
+    # lattice_result: Optional[str] = Field(
+    #     None, description="Transcription lattice result"
+    # )
+    available_results: list[str] | None = Field(
         None, description="Available results files"
     )
-    error: Optional[str] = Field(None, description="Error message if job failed")
-    error_code: Optional[ErrorCode] = Field(
-        None, description="Error code if job failed"
-    )
-    file_path: Optional[str] = Field(None, description="Path to uploaded audio file")
-    metadata: Optional[dict] = Field(
-        None, description="Additional metadata for the job"
-    )
-    params: Optional[dict] = Field(None, description="Job parameters")
-    retry_count: Optional[int] = Field(None, description="Number of retries attempted")
+    error: str | None = Field(None, description="Error message if job failed")
+    error_code: ErrorCode | None = Field(None, description="Error code if job failed")
+    file: str | None = Field(None, description="Uploaded audio file name")
+    metadata: dict | None = Field(None, description="Additional metadata for the job")
+    params: dict | None = Field(None, description="Job parameters")
+    retry_count: int | None = Field(None, description="Number of retries attempted")
 
     @field_validator("id")
     @classmethod
@@ -79,7 +112,7 @@ class TranscriptionJob(BaseModel):
                     "result": None,
                     "error": None,
                     "error_code": None,
-                    "file_path": "/uploads/audio.wav",
+                    "file": "/uploads/audio.wav",
                 }
             ]
         }

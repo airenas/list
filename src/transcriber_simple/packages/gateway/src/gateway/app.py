@@ -1,8 +1,8 @@
 """Application entry point."""
 
 import uvicorn
-
 from common.logging_config import configure_logging
+
 from gateway.api import APIServer
 from gateway.config import Settings
 
