@@ -21,6 +21,7 @@ from worker.result_make_worker import (
 
 async def test_normalize_batches_texts():
     texts = ["per dvidešimt penkias", "sekundes"]
+    payload = [{"text": text} for text in texts]
     response = [
         {
             "result": "per 25",
@@ -34,7 +35,7 @@ async def test_normalize_batches_texts():
 
     def respond(request):
         assert request.url.params["full"] == "1"
-        assert json.loads(request.content) == texts
+        assert json.loads(request.content) == payload
         return httpx.Response(200, json=response)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:

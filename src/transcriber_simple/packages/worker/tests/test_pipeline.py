@@ -122,7 +122,7 @@ async def test_worker_pipeline(
     async def normalize_with_mock(self, client, texts):
         def respond(request):
             assert request.url.params["full"] == "1"
-            assert json.loads(request.content) == ["trys minutės"]
+            assert json.loads(request.content) == [{"text": "trys minutės"}]
             return httpx.Response(
                 200,
                 json=normalize,
