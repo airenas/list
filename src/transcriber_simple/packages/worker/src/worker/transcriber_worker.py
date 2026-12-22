@@ -80,7 +80,7 @@ class TranscriberWorker(BaseWorker):
         Raises:
             Exception: If processing fails (will be caught by RQ)
         """
-        await self._set_job_status(job.id, JobStatus.TR_RESULT_MAKE, 30)
+        await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 30)
 
         async with self.nats.temp_audio(job.id, AUDIO_16k_NAME) as audio_path:
             # file exists only inside this block
