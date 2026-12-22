@@ -81,7 +81,7 @@ async def test_diarization_success_retry_and_error(
                 await asyncio.sleep(0.05)
 
         assert len(calls) == min(failures + 1, 2)
-        assert job.status == JobStatus.TR_TRANSCRIPTION
+        assert job.status == JobStatus.TR_DIARIZATION
         if failures < 2:
             assert job.error_code is None
             assert result == rttm

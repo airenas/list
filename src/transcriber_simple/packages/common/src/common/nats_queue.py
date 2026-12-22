@@ -384,19 +384,25 @@ class NatsQueue(LoggerMixin):
             )
             raise e
 
-    async def set_job_error(self, job_id: str, error_str: str):
+    async def set_job_error(
+        self,
+        job_id: str,
+        err_code: ErrorCode = ErrorCode.SERVICE_ERROR,
+        error_str: str | Exception | None = None,
+    ):
         """Set the job error code without changing its processing status.
 
         Args:
             job_id: Job ID
             error_str: Error message or exception
+            err_code: Error code to set (default: SERVICE_ERROR)
         """
         try:
             job = await self.get_job(job_id)
             if not job:
                 raise JobNotFoundError(job_id)
             job.error = str(error_str)
-            job.error_code = ErrorCode.SERVICE_ERROR
+            job.error_code = err_code
             job.status_at = datetime.now(UTC)
             await self.update_job(job)
             self.logger.info(
@@ -408,7 +414,9 @@ class NatsQueue(LoggerMixin):
             )
             raise e
 
-    async def set_job_status(self, job_id, status, progress):
+    async def set_job_status(
+        self, job_id: str, status: JobStatus, progress: int | None = None
+    ):
         try:
             job = await self.get_job(job_id)
             if not job:
@@ -417,7 +425,8 @@ class NatsQueue(LoggerMixin):
             job.error_code = None
             job.status_at = datetime.now(UTC)
             job.status = status
-            job.progress = progress
+            if progress is not None:
+                job.progress = progress
             await self.update_job(job)
             self.logger.info(
                 "set_job_status_in_nats",

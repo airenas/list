@@ -36,6 +36,8 @@ class JobStatus(str, Enum):
 
     NOT_FOUND = "NOT_FOUND"
     UPLOADED = "UPLOADED"
+    TR_AUDIO_CONVERT = "AudioConvert"
+    TR_DIARIZATION = "Diarization"
     TR_TRANSCRIPTION = "Transcription"
     TR_RESULT_MAKE = "ResultMake"
     COMPLETED = "COMPLETED"
@@ -68,6 +70,9 @@ class ErrorCode(str, Enum):
 
     NOT_FOUND = "NOT_FOUND"
     SERVICE_ERROR = "SERVICE_ERROR"
+    WRONG_FORMAT = "WRONG_FORMAT"
+    TOO_SHORT_AUDIO = "TOO_SHORT_AUDIO"
+    TOO_LONG_AUDIO = "TOO_LONG_AUDIO"
 
 
 class TranscriptionJob(BaseModel):

@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 import nats.errors
 
 from common.logging_config import LoggerMixin, get_logger
-from common.models import JobStatus, QueueName, StreamName, TranscriptionJob
+from common.models import JobStatus, QueueName, StreamName, TranscriptionJob, ErrorCode
 from common.nats_queue import ACK_WAIT, NatsQueue
 from common.worker.config import Settings
 
@@ -73,14 +73,19 @@ class BaseWorker(LoggerMixin, ABC):
 
         self.logger.info("stopped", durable=self.name)
 
-    async def _set_job_error(self, job_id: str, e: Exception | None):
+    async def _set_job_error(
+        self,
+        job_id: str,
+        err_code: ErrorCode = ErrorCode.SERVICE_ERROR,
+        e: Exception | str | None = None,
+    ):
         """Set the job error code to SERVICE_ERROR in NATS."""
 
         if e is not None:
             err_str = str(e)
         else:
             err_str = await self.nats.get_tmp_error(job_id)
-        await self.nats.set_job_error(job_id, err_str)
+        await self.nats.set_job_error(job_id, err_code, err_str)
 
     async def _set_job_status(
         self, job_id: str, status: JobStatus, progress: int | None = None
@@ -107,7 +112,7 @@ class BaseWorker(LoggerMixin, ABC):
             self.logger.error(
                 "job_exceeded_max_attempts", job_id=job_id, attempt=attempt
             )
-            await self._set_job_error(job_id, None)
+            await self._set_job_error(job_id, err_code=ErrorCode.SERVICE_ERROR, e=None)
             await msg.ack()  # remove it from the queue for good
             return
         keeper = asyncio.create_task(self._keep_alive(msg, job_id, ACK_WAIT / 3))
@@ -131,7 +136,9 @@ class BaseWorker(LoggerMixin, ABC):
                 )
                 if attempt >= self.settings.worker.max_redeliver:
                     try:
-                        await self._set_job_error(job_id, e)
+                        await self._set_job_error(
+                            job_id, err_code=ErrorCode.SERVICE_ERROR, e=None
+                        )
                     finally:
                         await msg.ack()  # remove it from the queue for good
                 else:

@@ -32,6 +32,12 @@ class WorkerSettings(BaseSettings):
     invnorm_url: str | None = Field(
         default=None, description="Number normalization service endpoint URL"
     )
+    min_audio_length: float = Field(
+        default=0.1, description="Minimum audio length in seconds"
+    )
+    max_audio_length: float = Field(
+        default=2 * 60 * 60, description="Maximum audio length in seconds"
+    )
 
     @field_validator("log_level")
     @classmethod

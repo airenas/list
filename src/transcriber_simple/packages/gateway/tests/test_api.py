@@ -74,7 +74,7 @@ async def test_status_subscription_closes_on_error(
     await queue.start_job("error-job", "audio.wav", {})
     await queue.set_job_status("error-job", JobStatus.TR_RESULT_MAKE, 90)
     if already_failed:
-        await queue.set_job_error("error-job", "result merge failed")
+        await queue.set_job_error("error-job", error_str="result merge failed")
 
     url = str(client.base_url).replace("http://", "ws://", 1).rstrip("/")
     async with websockets.connect(f"{url}/tr01/status.service/subscribe") as websocket:
@@ -82,7 +82,7 @@ async def test_status_subscription_closes_on_error(
         status = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
         if not already_failed:
             assert not status["errorCode"]
-            await queue.set_job_error("error-job", "result merge failed")
+            await queue.set_job_error("error-job", error_str="result merge failed")
             status = json.loads(await asyncio.wait_for(websocket.recv(), timeout=5))
 
         assert status["status"] == JobStatus.TR_RESULT_MAKE.value

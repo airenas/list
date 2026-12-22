@@ -13,6 +13,7 @@ from common.models import (
     Results,
     StreamName,
     TranscriptionJob,
+    JobStatus,
 )
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
@@ -101,6 +102,9 @@ class DiarizationWorker(BaseWorker):
                 "number_of_speakers",
                 job_id=job.id,
                 number_of_speakers=number_of_speakers,
+            )
+            await self._set_job_status(
+                job.id, status=JobStatus.TR_DIARIZATION, progress=None
             )
             res = await asyncio.to_thread(self._diarize, audio_path, number_of_speakers)
 

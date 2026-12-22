@@ -3,7 +3,6 @@
 import asyncio
 import json
 
-import soundfile as sf
 import torch
 from common.logging_config import get_logger
 from common.models import (
@@ -99,23 +98,9 @@ class TranscriberWorker(BaseWorker):
         result = await asyncio.to_thread(self.transcriber.transcribe, file_path)
         await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 70)
 
-        duration = get_duration(file_path)
-
         await self.nats.save_result_file(
             json.dumps(result), job.id, Results.TRANSCRIPTION_JSON
         )
-        await self.nats.save_result_file(str(duration), job.id, Results.DURATION_TXT)
-
         await self.nats.publish(QueueName.RESULT_MAKE, job.id)
 
         return {}
-
-
-def get_duration(file_path):
-    """Get duration of audio file in seconds."""
-    try:
-        with sf.SoundFile(file_path) as f:
-            return len(f) / f.samplerate
-    except Exception as e:
-        logger.error("error_getting_duration", file_path=file_path, error=str(e))
-        return None

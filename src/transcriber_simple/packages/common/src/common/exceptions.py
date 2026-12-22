@@ -1,10 +1,12 @@
 """Custom exceptions."""
 
+from common.models import ErrorCode
+
 
 class TranscriberException(Exception):
     """Base exception for transcriber."""
 
-    def __init__(self, message: str, error_code: str = "INTERNAL_ERROR"):
+    def __init__(self, message: str, error_code: str = ErrorCode.SERVICE_ERROR.value):
         """Initialize exception."""
         self.message = message
         self.error_code = error_code
@@ -16,7 +18,7 @@ class JobNotFoundError(TranscriberException):
 
     def __init__(self, job_id: str):
         """Initialize exception."""
-        super().__init__(f"Job not found: {job_id}", "JOB_NOT_FOUND")
+        super().__init__(f"Job not found: {job_id}", ErrorCode.NOT_FOUND.value)
 
 
 class InvalidFileError(TranscriberException):
@@ -34,7 +36,7 @@ class FileTooLargeError(TranscriberException):
         """Initialize exception."""
         super().__init__(
             f"File size {file_size} exceeds maximum {max_size}",
-            "FILE_TOO_LARGE",
+            ErrorCode.TOO_LONG_AUDIO.value,
         )
 
 
@@ -45,16 +47,8 @@ class UnsupportedFormatError(TranscriberException):
         """Initialize exception."""
         super().__init__(
             f"Unsupported audio format: {file_extension}",
-            "UNSUPPORTED_FORMAT",
+            ErrorCode.WRONG_FORMAT.value,
         )
-
-
-class RedisConnectionError(TranscriberException):
-    """Raised when Redis connection fails."""
-
-    def __init__(self, reason: str):
-        """Initialize exception."""
-        super().__init__(f"Redis connection error: {reason}", "REDIS_ERROR")
 
 
 class JobProcessingError(TranscriberException):
@@ -63,5 +57,5 @@ class JobProcessingError(TranscriberException):
     def __init__(self, job_id: str, reason: str):
         """Initialize exception."""
         super().__init__(
-            f"Job {job_id} processing failed: {reason}", "PROCESSING_ERROR"
+            f"Job {job_id} processing failed: {reason}", ErrorCode.SERVICE_ERROR.value
         )

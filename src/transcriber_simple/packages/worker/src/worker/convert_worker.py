@@ -3,6 +3,8 @@
 import asyncio
 
 import av
+import soundfile as sf
+
 from common.logging_config import get_logger
 from common.models import (
     AUDIO_16k_NAME,
@@ -10,6 +12,8 @@ from common.models import (
     QueueName,
     StreamName,
     TranscriptionJob,
+    Results,
+    ErrorCode,
 )
 from common.nats_queue import NatsQueue
 from common.worker.base_worker import BaseWorker
@@ -57,7 +61,7 @@ class ConvertWorker(BaseWorker):
         Raises:
             Exception: If processing fails (will be caught by RQ)
         """
-        await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 20)
+        await self._set_job_status(job.id, JobStatus.TR_AUDIO_CONVERT, 20)
 
         async with self.nats.temp_audio(job.id, job.file) as audio_path:
             # file exists only inside this block
@@ -68,12 +72,31 @@ class ConvertWorker(BaseWorker):
         job_id = job.id
         logger.info("converting_audio_file", job_id=job_id, file_path=file_path)
         await asyncio.to_thread(convert, file_path, AUDIO_16k_NAME)
+
+        duration = get_duration(AUDIO_16k_NAME)
+        await self.nats.save_result_file(str(duration), job.id, Results.DURATION_TXT)
+        if duration < self.settings.worker.min_audio_length:
+            await self._set_job_error(
+                job.id,
+                err_code=ErrorCode.TOO_SHORT_AUDIO,
+                e=f"Audio len {duration} < {self.settings.worker.min_audio_length}",
+            )
+            return {}
+        if duration > self.settings.worker.max_audio_length:
+            await self._set_job_error(
+                job.id,
+                err_code=ErrorCode.TOO_LONG_AUDIO,
+                e=f"Audio len {duration} > {self.settings.worker.max_audio_length}",
+            )
+            return {}
+
         with open(AUDIO_16k_NAME, "rb") as f:
             await self.nats.save_audio_file(f, job_id, AUDIO_16k_NAME)
 
         await self.nats.publish(QueueName.DIARIZE, job.id)
         await self.nats.publish(QueueName.TRANSCRIBE, job.id)
-        await self._set_job_status(job.id, JobStatus.TR_TRANSCRIPTION, 25)
+        await self._set_job_status(job.id, JobStatus.TR_AUDIO_CONVERT, 25)
+        return {}
 
 
 def convert(
@@ -111,3 +134,13 @@ def convert(
         encode(resampler.resample(None))  # flush the resampler
         for packet_ in out_stream.encode(None):  # flush the encoder
             out.mux(packet_)
+
+
+def get_duration(file_path):
+    """Get duration of audio file in seconds."""
+    try:
+        with sf.SoundFile(file_path) as f:
+            return len(f) / f.samplerate
+    except Exception as e:
+        logger.error("error_getting_duration", file_path=file_path, error=str(e))
+        return None
