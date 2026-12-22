@@ -289,5 +289,5 @@ def make_lattice(speakers: list[Speakers]) -> str:
     for sp in speakers:
         lines.append(f"# 1 {sp.speaker}")
         for w in sp.words:
-            lines.append(f"1 {fmt(w.start)} {fmt(w.end)} {w.word}")
+            lines.append(f"1 {fmt(w.start)} {fmt(w.end)} {w.word.replace(' ', '_')}")
     return "\n".join(lines) + "\n"
