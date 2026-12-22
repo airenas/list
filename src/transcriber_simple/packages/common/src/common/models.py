@@ -84,18 +84,13 @@ class TranscriptionJob(BaseModel):
     status_at: datetime | None = Field(None, description="Job status timestamp")
     progress: int | None = Field(None, description="Progress percentage")
     text: str | None = Field(None, description="Transcription result")
-    # lattice_result: Optional[str] = Field(
-    #     None, description="Transcription lattice result"
-    # )
     available_results: list[str] | None = Field(
         None, description="Available results files"
     )
     error: str | None = Field(None, description="Error message if job failed")
     error_code: ErrorCode | None = Field(None, description="Error code if job failed")
     file: str | None = Field(None, description="Uploaded audio file name")
-    metadata: dict | None = Field(None, description="Additional metadata for the job")
     params: dict | None = Field(None, description="Job parameters")
-    retry_count: int | None = Field(None, description="Number of retries attempted")
 
     @field_validator("id")
     @classmethod
@@ -118,6 +113,8 @@ class TranscriptionJob(BaseModel):
                     "error": None,
                     "error_code": None,
                     "file": "/uploads/audio.wav",
+                    "params": {"recognizer": "default", "numberOfSpeakers": 2},
+                    "available_results": None,
                 }
             ]
         }

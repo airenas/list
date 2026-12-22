@@ -19,6 +19,7 @@ from nats.js.api import (
 from nats.js.errors import (
     BucketNotFoundError,
     KeyNotFoundError,
+    KeyWrongLastSequenceError,
     NoKeysError,
     NotFoundError,
     ObjectNotFoundError,
@@ -258,7 +259,7 @@ class NatsQueue(LoggerMixin):
                 error_code=None,
                 text=None,
                 error="",
-                retry_count=0,
+                available_results=None,
             )
 
             await self.jobs_kv.put(job_key(job_id), job_data.model_dump_json().encode())
@@ -477,8 +478,36 @@ class NatsQueue(LoggerMixin):
 
     async def get_tmp_error(self, job_id):
         key = f"{job_id}/tmp_error"
-        value = await self.jobs_kv.get(key)
+        try:
+            value = await self.jobs_kv.get(key)
+        except KeyNotFoundError:
+            return None
         return value.value.decode() if value else None
+
+    async def set_exhausted_job_error(self, job_id: str, error: str) -> bool:
+        """Record an exhausted delivery unless the job is already terminal."""
+        while True:
+            try:
+                entry = await self.jobs_kv.get(job_key(job_id))
+            except KeyNotFoundError:
+                self.logger.warning("exhausted_job_not_found", job_id=job_id)
+                return False
+            job = TranscriptionJob.model_validate_json(entry.value)
+            if job.status == JobStatus.COMPLETED or job.error_code is not None:
+                return False
+            job.error = error
+            job.error_code = ErrorCode.SERVICE_ERROR
+            job.status_at = datetime.now(UTC)
+            try:
+                await self.jobs_kv.update(
+                    job_key(job_id),
+                    job.model_dump_json().encode(),
+                    last=entry.revision,
+                )
+                self.logger.error("job_delivery_exhausted", job_id=job_id, error=error)
+                return True
+            except KeyWrongLastSequenceError:
+                continue
 
 
 def result_key(job_id: str, result: Results) -> str:

@@ -10,6 +10,7 @@ from common.worker.base_worker import BaseWorker
 from common.worker.config import Settings, WorkerName
 
 from worker import TranscriberWorker
+from worker.advisory_worker import AdvisoryWorker
 from worker.convert_worker import ConvertWorker
 from worker.result_make_worker import ResultMakeWorker
 from worker.start_worker import StartWorker
@@ -42,6 +43,9 @@ class WorkerApp(LoggerMixin):
             for name, wrk in WORKERS.items():
                 self.logger.info("starting_worker", worker=name.value)
                 workers.append(wrk(self.settings, self.nats, name=name.value))
+            workers.append(
+                AdvisoryWorker(self.settings, self.nats, name=WorkerName.ADVISORY.value)
+            )
             await asyncio.gather(*(w.initialize() for w in workers))
             await self._run_all(workers, stop)
         finally:
@@ -49,7 +53,7 @@ class WorkerApp(LoggerMixin):
             self.logger.info("worker_stopped")
 
     async def _run_all(self, workers, stop: asyncio.Event) -> None:
-        async def guarded(w: BaseWorker) -> None:
+        async def guarded(w: BaseWorker | AdvisoryWorker) -> None:
             try:
                 await w.run(stop)
             except Exception:

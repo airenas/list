@@ -16,6 +16,7 @@ class WorkerName(str, Enum):
     TRANSCRIBER = "transcriber-worker"
     DIARIZE = "diarization-worker"
     RESULT_MAKE = "result-make-worker"
+    ADVISORY = "advisory-worker"
 
 
 class WorkerSettings(BaseSettings):

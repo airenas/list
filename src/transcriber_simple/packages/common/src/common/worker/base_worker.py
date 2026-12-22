@@ -121,11 +121,10 @@ class BaseWorker(LoggerMixin, ABC):
                 job = await self.nats.get_job(job_id)
                 if not job:
                     self.logger.error("job_not_found", job_id=job_id)
-                    msg.ack()
+                    await msg.ack()
                     return
                 await self._process(job)
                 self.logger.info("job_processed", job_id=job_id, worker=self.name)
-                await msg.ack()
             except Exception as e:
                 self.logger.error(
                     "job_failed",
@@ -135,15 +134,15 @@ class BaseWorker(LoggerMixin, ABC):
                     exc_info=True,
                 )
                 if attempt >= self.settings.worker.max_redeliver:
-                    try:
-                        await self._set_job_error(
-                            job_id, err_code=ErrorCode.SERVICE_ERROR, e=None
-                        )
-                    finally:
-                        await msg.ack()  # remove it from the queue for good
+                    await self._set_job_error(
+                        job_id, err_code=ErrorCode.SERVICE_ERROR, e=e
+                    )
+                    await msg.ack()
                 else:
                     await self._set_tmp_error(job_id, e)
                     await msg.nak(delay=self.settings.worker.retry_delay)
+                return
+            await msg.ack()
         finally:
             keeper.cancel()
 
