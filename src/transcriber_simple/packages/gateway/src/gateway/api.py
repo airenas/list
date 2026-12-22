@@ -191,7 +191,7 @@ class APIServer(LoggerMixin):
                 raise HTTPException(status_code=400, detail=e.message)
             except HTTPException as e:
                 self.logger.error("upload_failed", error=str(e))
-                raise e
+                raise
             except Exception as e:
                 self.logger.error("upload_failed", error=str(e))
                 raise HTTPException(status_code=500, detail="Upload failed")
@@ -315,6 +315,7 @@ class APIServer(LoggerMixin):
                 self.logger.error(
                     "websocket_status_failed", job_id=job_id, error=str(e)
                 )
+                # noinspection PyBroadException
                 try:
                     await websocket.close(code=1011)
                 except Exception:
@@ -384,7 +385,7 @@ class APIServer(LoggerMixin):
                 self.logger.error(
                     "get_result_file_failed", job_id=job_id, name=name, error=str(e)
                 )
-                raise e
+                raise
             except Exception as e:
                 self.logger.error(
                     "get_result_file_failed", job_id=job_id, name=name, error=str(e)
@@ -423,7 +424,7 @@ class APIServer(LoggerMixin):
                 raise HTTPException(status_code=404, detail=e.message)
             except HTTPException as e:
                 self.logger.error("clean_job_failed", job_id=job_id, error=str(e))
-                raise e
+                raise
             except Exception as e:
                 self.logger.error("clean_job_failed", job_id=job_id, error=str(e))
                 raise HTTPException(status_code=500, detail="Cleanup failed")
@@ -497,7 +498,7 @@ class APIServer(LoggerMixin):
         @self.app.exception_handler(Exception)
         async def general_exception_handler(request, exc: Exception):
             """Handle unexpected exceptions."""
-            self.logger.error("unexpected_error", error=str(exc), exc_info=True)
+            self.logger.error("unexpected_error", error=str(exc))
             return JSONResponse(
                 status_code=500,
                 content={

@@ -48,7 +48,9 @@ class AdvisoryWorker(LoggerMixin):
                 for msg in messages:
                     try:
                         if await self._handle(msg):
-                            await msg.nak(delay=max(1, self.settings.worker.retry_delay))
+                            await msg.nak(
+                                delay=max(1, self.settings.worker.retry_delay)
+                            )
                         else:
                             await msg.ack_sync()
                     except Exception:
@@ -83,13 +85,19 @@ class AdvisoryWorker(LoggerMixin):
 
             sequence = advisory["stream_seq"]
             try:
-                original = await self.nats.js.get_msg(StreamName.JOBS.value, seq=sequence)
+                original = await self.nats.js.get_msg(
+                    StreamName.JOBS.value, seq=sequence
+                )
             except NotFoundError:
                 log.warning("exhausted_message_not_found", sequence=sequence)
                 return False
 
             if original.subject not in QueueName.all():
-                log.error("unexpected_job_subject", sequence=sequence, subject=original.subject)
+                log.error(
+                    "unexpected_job_subject",
+                    sequence=sequence,
+                    subject=original.subject,
+                )
                 return False
             try:
                 job_id = original.data.decode()

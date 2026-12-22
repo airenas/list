@@ -383,7 +383,7 @@ class NatsQueue(LoggerMixin):
             self.logger.error(
                 "failed_to_update_job_in_nats", job_id=job.id, error=str(e)
             )
-            raise e
+            raise
 
     async def set_job_error(
         self,
@@ -413,7 +413,7 @@ class NatsQueue(LoggerMixin):
             self.logger.error(
                 "failed_to_set_job_error_in_nats", job_id=job_id, error=str(e)
             )
-            raise e
+            raise
 
     async def set_job_status(
         self, job_id: str, status: JobStatus, progress: int | None = None
@@ -439,7 +439,7 @@ class NatsQueue(LoggerMixin):
             self.logger.error(
                 "failed_to_set_job_status_in_nats", job_id=job_id, error=str(e)
             )
-            raise e
+            raise
 
     @asynccontextmanager
     async def temp_audio(self, job_id: str, filename: str):

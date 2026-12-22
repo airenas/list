@@ -6,7 +6,7 @@ from abc import ABC, abstractmethod
 import nats.errors
 
 from common.logging_config import LoggerMixin, get_logger
-from common.models import JobStatus, QueueName, StreamName, TranscriptionJob, ErrorCode
+from common.models import ErrorCode, JobStatus, QueueName, StreamName, TranscriptionJob
 from common.nats_queue import ACK_WAIT, NatsQueue
 from common.worker.config import Settings
 

@@ -44,9 +44,9 @@ class NumberNormalizer(LoggerMixin):
             raise ValueError("Invalid response from number normalization service")
 
         res = []
-        for texts in resp_data:
-            if not isinstance(texts, dict):
+        for words in resp_data:
+            if not isinstance(words, dict):
                 raise ValueError("Invalid response from number normalization service")
-            res.append(NormalizationResult.model_validate(texts))
+            res.append(NormalizationResult.model_validate(words))
         self.logger.info("ok")
         return res

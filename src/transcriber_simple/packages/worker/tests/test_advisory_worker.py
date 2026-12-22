@@ -31,7 +31,9 @@ async def wait_for_advisory(queue: NatsQueue):
     async with asyncio.timeout(10):
         while True:
             try:
-                return await queue.js.get_msg(StreamName.ADVISORIES.value, subject=subject)
+                return await queue.js.get_msg(
+                    StreamName.ADVISORIES.value, subject=subject
+                )
             except NotFoundError:
                 await asyncio.sleep(0.05)
 
@@ -85,7 +87,8 @@ async def test_crashed_worker_advisory_is_retried_and_job_can_recover(
         assert attempts == 2
         assert job.error_code == ErrorCode.SERVICE_ERROR
         assert job.error == (
-            saved_error or "Delivery limit exceeded for jobs.start (consumer crashed-worker)"
+            saved_error
+            or "Delivery limit exceeded for jobs.start (consumer crashed-worker)"
         )
 
         await queue.set_job_status("crashed-job", JobStatus.TR_TRANSCRIPTION)
@@ -104,7 +107,9 @@ async def test_advisory_does_not_replace_terminal_job(queue: NatsQueue, terminal
         if terminal == "completed":
             await queue.set_job_status("terminal-job", JobStatus.COMPLETED, 100)
         else:
-            await queue.set_job_error("terminal-job", ErrorCode.WRONG_FORMAT, "invalid audio")
+            await queue.set_job_error(
+                "terminal-job", ErrorCode.WRONG_FORMAT, "invalid audio"
+            )
 
         await run_advisory_until_deleted(queue, msg.metadata.sequence.stream)
         job = await queue.get_job("terminal-job")
@@ -154,7 +159,9 @@ async def test_exhausted_error_does_not_overwrite_concurrent_completion(
                 "consumer": "crashed-worker",
             }
         ).encode(),
-        json.dumps({"type": MAX_DELIVERIES_TYPE, "stream": "JOBS", "stream_seq": 1}).encode(),
+        json.dumps(
+            {"type": MAX_DELIVERIES_TYPE, "stream": "JOBS", "stream_seq": 1}
+        ).encode(),
     ],
 )
 async def test_invalid_advisory_is_acknowledged(queue: NatsQueue, payload: bytes):
